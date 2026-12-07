@@ -51,7 +51,7 @@ jobs:
       - run: npm run tokenize
       - run: npm run check:ai
       # Builds for production and then asserts the activation bundle's budget:
-      # under 200 000 bytes, with neither deferred sibling's dependencies in it.
+      # within 200,000 bytes and excludes the deferred bundles.
       - run: npm run bundle:check
       - name: vsce package (sanity)
         # `runner.temp` rather than /tmp: on the Windows runner that is a bash

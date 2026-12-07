@@ -28,6 +28,8 @@ import type * as vscode from 'vscode';
 import { asString, asStringList, type BencodeValue, decode, encode } from './bencode';
 import { type PhelInvocation, toInvocation } from './phelInvocation';
 import { NREPL_PORT_FILE, parseNreplPortFile } from './phelNreplPort';
+import type { OpResult } from './phelNreplResult';
+export { isErrorResult, type OpResult } from './phelNreplResult';
 import { StringDecoder } from 'node:string_decoder';
 import { promisify } from 'node:util';
 
@@ -69,26 +71,6 @@ function portAccepts(port: number): Promise<boolean> {
         // socket is swallowed rather than raised as an unhandled event.
         socket.on('error', () => finish(false));
     });
-}
-
-export interface OpResult {
-    /** Concatenated `value` frames (eval results). */
-    values: string[];
-    /** Concatenated `out` frames (stdout from the evaluated code). */
-    out: string;
-    /** Concatenated `err` frames plus any `ex` / error-status detail. */
-    err: string;
-    /** Union of every `status` token seen across the response frames. */
-    status: string[];
-}
-
-/** True when the server reported an error status or wrote anything to `err`. */
-export function isErrorResult(result: OpResult): boolean {
-    return (
-        result.status.includes('error') ||
-        result.status.includes('eval-error') ||
-        result.err.trim() !== ''
-    );
 }
 
 /** The slice of `vscode.OutputChannel` this client writes to. */

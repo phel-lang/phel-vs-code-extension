@@ -25,7 +25,8 @@
 
 import * as vscode from 'vscode';
 import { type EvalEdit, commentResultEdit, replaceFormEdit } from './phelEvalEdits';
-import { isErrorResult, type OpResult, PhelNreplConnection } from './phelNreplClient';
+import type { PhelNreplConnection } from './phelNreplClient';
+import { isErrorResult, type OpResult } from './phelNreplResult';
 import { parseNsForm } from './phelNsAnalyzer';
 import { topLevelFormAt } from './phelRepl';
 import { folderForDocument as folderForDoc, pickWorkspaceFolder } from './phelWorkspace';
@@ -120,6 +121,8 @@ function openConnection(
         .then(async () => {
             checkCurrent();
             await previous?.stopForRestart();
+            checkCurrent();
+            const { PhelNreplConnection } = await import('./phelNreplClient.js');
             checkCurrent();
             opened = await PhelNreplConnection.connect(
                 folder,
