@@ -28,7 +28,7 @@ import { type EvalEdit, commentResultEdit, replaceFormEdit } from './phelEvalEdi
 import { isErrorResult, type OpResult, PhelNreplConnection } from './phelNreplClient';
 import { parseNsForm } from './phelNsAnalyzer';
 import { topLevelFormAt } from './phelRepl';
-import { folderForDocument as folderForDoc } from './phelWorkspace';
+import { folderForDocument as folderForDoc, pickWorkspaceFolder } from './phelWorkspace';
 import { PhelInlineEval } from './phelInlineEval';
 import { formatInlineResult } from './phelInlineFormat';
 import { resolvePhelExecutable } from './phelExecutable';
@@ -55,6 +55,8 @@ const RESULT_URI = vscode.Uri.parse(`${RESULT_SCHEME}:last.phel`);
 let output: vscode.OutputChannel | undefined;
 const connections = new Map<string, PhelNreplConnection>();
 const connecting = new Map<string, Promise<PhelNreplConnection>>();
+const cancelled = new Set<string>();
+const restarting = new Set<string>();
 
 function channel(): vscode.OutputChannel {
     output ??= vscode.window.createOutputChannel(OUTPUT_CHANNEL_NAME);
@@ -92,33 +94,70 @@ async function getConnection(
     }
     const inflight = connecting.get(key);
     if (inflight) {
+        if (cancelled.has(key)) {
+            await inflight.catch(() => undefined);
+            return getConnection(folder);
+        }
         return inflight;
     }
+    return openConnection(folder);
+}
+
+function openConnection(
+    folder: vscode.WorkspaceFolder,
+    previous?: PhelNreplConnection,
+    namespace?: string
+): Promise<PhelNreplConnection> {
+    const key = folder.uri.toString();
     phelRuntimeState.set('nrepl', key, 'connecting');
     let opened: PhelNreplConnection | undefined;
-    const promise = PhelNreplConnection.connect(
-        folder,
-        channel(),
-        resolvePhelExecutable('repl.command', folder),
-        // The socket can close without anyone asking (the server exits, or it
-        // crashes); the status bar has to stop claiming a connection then. A
-        // connection that is no longer the folder's says nothing about it.
-        () => {
-            if (opened !== undefined && connections.get(key) === opened) {
+    const checkCurrent = (): void => {
+        if (cancelled.has(key)) {
+            throw new Error('The project nREPL connection was cancelled.');
+        }
+    };
+    const promise = Promise.resolve()
+        .then(async () => {
+            checkCurrent();
+            await previous?.stopForRestart();
+            checkCurrent();
+            opened = await PhelNreplConnection.connect(
+                folder,
+                channel(),
+                resolvePhelExecutable('repl.command', folder),
+                () => {
+                    if (opened !== undefined && connections.get(key) === opened) {
+                        invalidateResults(opened);
+                        phelRuntimeState.set('nrepl', key, 'disconnected');
+                    }
+                }
+            );
+            checkCurrent();
+            if (namespace && !opened.attached) {
+                const result = await opened.eval('nil', namespace);
+                if (isErrorResult(result)) {
+                    throw new Error(result.err || 'Could not restore the current namespace.');
+                }
+            }
+            checkCurrent();
+            connections.set(key, opened);
+            connecting.delete(key);
+            publishState(key, opened);
+            return opened;
+        })
+        .catch(async (err) => {
+            if (opened?.connected && !opened.attached) {
+                await opened.stopForRestart().catch((error) => {
+                    channel().appendLine(`Could not stop the unopened nREPL server: ${error}`);
+                });
+            } else {
+                opened?.dispose();
+            }
+            if (connecting.get(key) === promise) {
+                connecting.delete(key);
+                cancelled.delete(key);
                 phelRuntimeState.set('nrepl', key, 'disconnected');
             }
-        }
-    )
-        .then((conn) => {
-            opened = conn;
-            connections.set(key, conn);
-            connecting.delete(key);
-            publishState(key, conn);
-            return conn;
-        })
-        .catch((err) => {
-            connecting.delete(key);
-            phelRuntimeState.set('nrepl', key, 'disconnected');
             throw err;
         });
     connecting.set(key, promise);
@@ -207,6 +246,7 @@ function resultText(result: OpResult): string {
  */
 class LastResultDocument implements vscode.TextDocumentContentProvider {
     private text = '';
+    private connection?: PhelNreplConnection;
     private readonly emitter = new vscode.EventEmitter<vscode.Uri>();
     readonly onDidChange = this.emitter.event;
 
@@ -215,9 +255,16 @@ class LastResultDocument implements vscode.TextDocumentContentProvider {
     }
 
     /** Record the newest value; the open document (if any) redraws with it. */
-    set(text: string): void {
+    set(text: string, connection?: PhelNreplConnection): void {
+        this.connection = connection;
         this.text = text;
         this.emitter.fire(RESULT_URI);
+    }
+
+    clear(connection: PhelNreplConnection): void {
+        if (connection === this.connection) {
+            this.set(';; No result from the current nREPL session.');
+        }
     }
 
     dispose(): void {
@@ -226,8 +273,15 @@ class LastResultDocument implements vscode.TextDocumentContentProvider {
 }
 
 /** Every eval command feeds the last-result document, open or not. */
-function rememberResult(result: OpResult): void {
-    lastResult?.set(resultText(result));
+function rememberResult(conn: PhelNreplConnection, result: OpResult): void {
+    if (conn.connected) {
+        lastResult?.set(resultText(result), conn);
+    }
+}
+
+function invalidateResults(conn: PhelNreplConnection): void {
+    lastResult?.clear(conn);
+    inlineEval?.clearFolder(conn.folder);
 }
 
 /**
@@ -246,7 +300,7 @@ export async function evalOverLiveConnection(
     }
     const result = await conn.eval(code);
     reportResult('eval (history)', result);
-    rememberResult(result);
+    rememberResult(conn, result);
     return true;
 }
 
@@ -337,7 +391,7 @@ async function evalForm(): Promise<void> {
     await withConnection(doc, async (conn) => {
         const result = await conn.eval(form.text, nsFor(doc));
         reportResult('eval', result);
-        rememberResult(result);
+        rememberResult(conn, result);
     });
 }
 
@@ -357,8 +411,11 @@ async function evalFormInline(): Promise<void> {
     await withConnection(doc, async (conn) => {
         const result = await conn.eval(form.text, nsFor(doc));
         reportResult('eval', result);
-        rememberResult(result);
+        rememberResult(conn, result);
         const isError = isErrorResult(result);
+        if (!conn.connected) {
+            return;
+        }
         inlineEval?.show(editor, form.end, {
             text: formatInlineResult(result.values, result.err, isError),
             isError,
@@ -385,7 +442,7 @@ async function evalToComment(): Promise<void> {
     await withConnection(doc, async (conn) => {
         const result = await conn.eval(form.text, nsFor(doc));
         reportResult('eval to comment', result);
-        rememberResult(result);
+        rememberResult(conn, result);
         await applyEvalEdit(editor, commentResultEdit(doc.getText(), form.end, resultText(result)));
     });
 }
@@ -410,7 +467,7 @@ async function evalAndReplace(): Promise<void> {
     await withConnection(doc, async (conn) => {
         const result = await conn.eval(form.text, nsFor(doc));
         reportResult('eval and replace', result);
-        rememberResult(result);
+        rememberResult(conn, result);
         if (isErrorResult(result)) {
             vscode.window.showWarningMessage(
                 'Phel nREPL: the form errored; it was left as it is (see the Phel nREPL output).'
@@ -444,7 +501,7 @@ async function evalSelection(): Promise<void> {
     await withConnection(doc, async (conn) => {
         const result = await conn.eval(text, nsFor(doc));
         reportResult('eval selection', result);
-        rememberResult(result);
+        rememberResult(conn, result);
     });
 }
 
@@ -535,26 +592,82 @@ async function connect(): Promise<void> {
     });
 }
 
+async function restart(): Promise<void> {
+    const doc = vscode.window.activeTextEditor?.document;
+    const folder = await pickWorkspaceFolder();
+    if (!folder) {
+        return;
+    }
+    const key = folder.uri.toString();
+    if (restarting.has(key)) {
+        return;
+    }
+    restarting.add(key);
+    try {
+        const inflight = connecting.get(key);
+        const conn = inflight ? await inflight : peekConnection(folder);
+        if (!conn) {
+            void vscode.window.showInformationMessage('Connect to the project nREPL server first.');
+            return;
+        }
+        if (connections.get(key) !== conn) {
+            return;
+        }
+        if (conn.attached) {
+            void vscode.window.showInformationMessage(
+                'Have the owner restart the nREPL server, then reconnect from VS Code.'
+            );
+            return;
+        }
+        connections.delete(key);
+        invalidateResults(conn);
+        const namespace =
+            doc?.languageId === 'phel' && folderForDoc(doc) === folder ? nsFor(doc) : undefined;
+        const replacement = await vscode.window.withProgress(
+            { location: vscode.ProgressLocation.Window, title: 'Restarting Phel nREPL' },
+            () => openConnection(folder, conn, namespace)
+        );
+        void vscode.window.showInformationMessage(
+            replacement.attached
+                ? 'Attached to the running Phel nREPL server.'
+                : 'Restarted the project Phel nREPL server.'
+        );
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        channel().appendLine(`nREPL restart failed: ${message}`);
+        void vscode.window.showErrorMessage(`Phel nREPL restart failed: ${message}`);
+    } finally {
+        restarting.delete(key);
+    }
+}
+
+function disconnectFolder(key: string): void {
+    const conn = connections.get(key);
+    if (conn) {
+        conn.dispose();
+        invalidateResults(conn);
+    }
+    connections.delete(key);
+    if (connecting.has(key)) {
+        cancelled.add(key);
+    }
+    phelRuntimeState.set('nrepl', key, 'disconnected');
+}
+
 function disconnect(): void {
     const doc = vscode.window.activeTextEditor?.document;
     const folder = folderForDoc(doc);
     if (folder) {
-        const key = folder.uri.toString();
-        connections.get(key)?.dispose();
-        connections.delete(key);
-        phelRuntimeState.set('nrepl', key, 'disconnected');
+        disconnectFolder(folder.uri.toString());
     } else {
         disposeAll();
     }
 }
 
 function disposeAll(): void {
-    for (const [key, conn] of connections) {
-        conn.dispose();
-        phelRuntimeState.set('nrepl', key, 'disconnected');
+    for (const key of new Set([...connections.keys(), ...connecting.keys()])) {
+        disconnectFolder(key);
     }
-    connections.clear();
-    connecting.clear();
 }
 
 export function registerNreplCommands(context: vscode.ExtensionContext): void {
@@ -570,6 +683,7 @@ export function registerNreplCommands(context: vscode.ExtensionContext): void {
         vscode.languages.registerHoverProvider('phel', new PhelNreplHoverProvider(peekConnection)),
         vscode.commands.registerCommand('phel.nrepl.connect', connect),
         vscode.commands.registerCommand('phel.nrepl.disconnect', disconnect),
+        vscode.commands.registerCommand('phel.nrepl.restart', restart),
         vscode.commands.registerCommand('phel.nrepl.eval', evalForm),
         vscode.commands.registerCommand('phel.nrepl.evalInline', evalFormInline),
         vscode.commands.registerCommand('phel.nrepl.evalSelection', evalSelection),

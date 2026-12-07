@@ -140,4 +140,9 @@ describe('PhelNreplConnection', function () {
         await conn.interrupt();
         assert.equal(conn.connected, true);
     });
+
+    it('keeps an attached server and its session usable when asked to stop it for restart', async function () {
+        await assert.rejects(conn.stopForRestart(), /started outside/);
+        assert.deepEqual((await conn.interrupt()).status, ['done', 'session-idle']);
+    });
 });

@@ -19,7 +19,8 @@
 // whole client can be driven from a plain mocha test against a fake bencode
 // server (see `src/test/phelNreplClient.test.ts`).
 
-import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import { type ChildProcessWithoutNullStreams, execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import * as fs from 'node:fs/promises';
 import * as net from 'node:net';
 import * as path from 'node:path';
@@ -28,6 +29,7 @@ import { asString, asStringList, type BencodeValue, decode, encode } from './ben
 import { type PhelInvocation, toInvocation } from './phelInvocation';
 import { NREPL_PORT_FILE, parseNreplPortFile } from './phelNreplPort';
 import { StringDecoder } from 'node:string_decoder';
+import { promisify } from 'node:util';
 
 const BANNER_RE = /nREPL server started on (\d{1,3}(?:\.\d{1,3}){3}):(\d+)/;
 const STARTUP_TIMEOUT_MS = 15000;
@@ -109,6 +111,8 @@ interface PendingOp {
  */
 export class PhelNreplConnection {
     private proc?: ChildProcessWithoutNullStreams;
+    private serverPort?: number;
+    private usesShell = false;
     private socket?: net.Socket;
     private sessionId = '';
     private buffer = Buffer.alloc(0);
@@ -136,8 +140,13 @@ export class PhelNreplConnection {
         onClose?: () => void
     ): Promise<PhelNreplConnection> {
         const conn = new PhelNreplConnection(folder, output, command, onClose);
-        await conn.startServerAndConnect();
-        return conn;
+        try {
+            await conn.startServerAndConnect();
+            return conn;
+        } catch (error) {
+            conn.dispose();
+            throw error;
+        }
     }
 
     get connected(): boolean {
@@ -152,6 +161,7 @@ export class PhelNreplConnection {
     private async startServerAndConnect(): Promise<void> {
         const cwd = this.folder.uri.fsPath;
         const port = (await this.discoverRunningServer(cwd)) ?? (await this.startServer(cwd));
+        this.serverPort = port;
         await this.openSocket(port);
         this.sessionId = await this.cloneSession();
         this.output.appendLine(
@@ -183,6 +193,7 @@ export class PhelNreplConnection {
 
     private async startServer(cwd: string): Promise<number> {
         const inv = toInvocation(this.command, ['nrepl', '--port=0']);
+        this.usesShell = inv.shell === true;
         this.output.appendLine(
             `Starting nREPL server: ${inv.file} ${inv.args.join(' ')} (cwd ${cwd})`
         );
@@ -452,12 +463,45 @@ export class PhelNreplConnection {
         this.onClose?.();
     }
 
-    dispose(): void {
+    async stopForRestart(): Promise<void> {
+        const proc = this.proc;
+        if (!proc) {
+            throw new Error(
+                'Have the owner restart the nREPL server started outside VS Code, then reconnect.'
+            );
+        }
+        const exited = once(proc, 'exit', { signal: AbortSignal.timeout(5_000) });
+        this.proc = undefined;
+        this.dispose('The project nREPL server is restarting.');
+        if (this.usesShell && proc.pid !== undefined) {
+            await Promise.all([
+                exited,
+                promisify(execFile)('taskkill.exe', ['/pid', String(proc.pid), '/t', '/f']),
+            ]);
+        } else {
+            proc.kill();
+            try {
+                await exited;
+            } catch (error) {
+                if (!(error instanceof Error) || error.name !== 'AbortError') {
+                    throw error;
+                }
+                const forcedExit = once(proc, 'exit', { signal: AbortSignal.timeout(5_000) });
+                proc.kill('SIGKILL');
+                await forcedExit;
+            }
+        }
+        if (this.serverPort !== undefined && (await portAccepts(this.serverPort))) {
+            throw new Error('The previous nREPL server is still listening on its port.');
+        }
+    }
+
+    dispose(message = 'nREPL connection disposed.'): void {
         if (this.disposed) {
             return;
         }
         this.disposed = true;
-        this.failAllPending(new Error('nREPL connection disposed.'));
+        this.failAllPending(new Error(message));
         this.socket?.destroy();
         this.socket = undefined;
         if (this.proc && !this.proc.killed) {

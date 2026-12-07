@@ -70,7 +70,22 @@ export class PhelInlineEval implements vscode.Disposable {
     }
 
     private clear(doc: vscode.TextDocument): void {
-        const key = doc.uri.toString();
+        this.clearUri(doc.uri.toString());
+    }
+
+    clearFolder(folder: vscode.WorkspaceFolder): void {
+        for (const key of this.perDoc.keys()) {
+            const owner = vscode.workspace.getWorkspaceFolder(vscode.Uri.parse(key));
+            if (
+                (owner ?? vscode.workspace.workspaceFolders?.[0])?.uri.toString() ===
+                folder.uri.toString()
+            ) {
+                this.clearUri(key);
+            }
+        }
+    }
+
+    private clearUri(key: string): void {
         if (!this.perDoc.has(key)) {
             return;
         }

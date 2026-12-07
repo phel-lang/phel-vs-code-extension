@@ -115,6 +115,11 @@ crashed) the extension starts its own `phel nrepl --port=0` and reads the port
 from its banner. `Phel: Disconnect from nREPL Server` (`phel.nrepl.disconnect`)
 closes the socket either way, and only stops a server the extension started.
 
+Run **Phel: Restart Project nREPL Server** after changing a PHP class. The
+command starts a fresh PHP process, reconnects to it, and selects the current
+Phel file's namespace. Each other workspace folder keeps its own session. For
+a server started outside VS Code, have its owner restart it, then reconnect.
+
 Add `.nrepl-port` to `.gitignore`; it is a per-machine, per-run file.
 
 ### The status bar

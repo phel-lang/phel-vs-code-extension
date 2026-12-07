@@ -158,6 +158,7 @@ Registered by [`src/phelNreplProvider.ts`](../src/phelNreplProvider.ts) when `ph
 |---|---|---|---|---|
 | Phel: Connect to nREPL Server | `phel.nrepl.connect` | Attaches or starts a server, clones a session, and reports which of the two happened. | Phel CLI | — |
 | Phel: Disconnect from nREPL Server | `phel.nrepl.disconnect` | Closes the socket for the active file's folder (all of them when no folder matches). Only stops a server the extension started itself. | nREPL | — |
+| Phel: Restart Project nREPL Server | `phel.nrepl.restart` | Restarts the extension-owned server for the selected project, reconnects, and restores the current file's namespace. | nREPL | — |
 | Phel: nREPL Eval Form Under Cursor | `phel.nrepl.eval` | `eval` op on the top-level form at the cursor, prefixed with an `(in-ns …)` for the file's namespace. | nREPL | — |
 | Phel: nREPL Eval Form Inline | `phel.nrepl.evalInline` | Same `eval`, plus a dimmed `=> …` decoration after the form. Clears on the next edit. | nREPL | `ctrl+alt+enter` (`cmd+alt+enter`) |
 | Phel: nREPL Eval Selection | `phel.nrepl.evalSelection` | `eval` op on the selection, or the current line when the selection is empty. | nREPL | — |
