@@ -8,8 +8,7 @@
 // `dist/phel-core-docs.json`) and is lazy-loaded at first use; this build
 // step copies it so the runtime loader can find it next to `extension.js`.
 //
-// Three entry points, not one. Two subsystems dominated what was left, and
-// neither runs on a normal activation:
+// The following entry points load on demand:
 //
 //   * `phelLanguageClient` pulls in `vscode-languageclient` (~350 KB, 68% of
 //     the old single-file bundle) and only runs when `phel.lsp.enabled` is on,
@@ -17,8 +16,9 @@
 //   * `phelDebugAdapter` pulls in `@vscode/debugadapter` and the source-map
 //     machinery (~55 KB) and only runs once a debug session starts.
 //
-// The `lazy-entries` plugin marks both as external when `src/extension.ts`
-// imports them, so `dist/extension.js` keeps a runtime `import()` of the
+//   * `phelNreplClient` begins loading when a project first connects to nREPL.
+//
+// The `lazy-entries` plugin keeps a runtime `import()` of each
 // sibling bundle instead of inlining it. Module names are identical under
 // `out/` (tsc, F5 development host) and `dist/` (esbuild, what ships), so the
 // same source loads the same way in both trees.
@@ -32,7 +32,14 @@ const watch = process.argv.includes('--watch');
 
 const OUT_DIR = 'dist';
 const MAIN_ENTRY = 'src/extension.ts';
-const LAZY_ENTRIES = ['src/phelLanguageClient.ts', 'src/phelDebugAdapter.ts'];
+const LAZY_IMPORTERS = {
+    './phelLanguageClient.js': MAIN_ENTRY,
+    './phelDebugAdapter.js': MAIN_ENTRY,
+    './phelNreplClient.js': 'src/phelNreplProvider.ts',
+};
+const LAZY_ENTRIES = Object.keys(LAZY_IMPORTERS).map((specifier) =>
+    specifier.replace('./', 'src/').replace(/\.js$/, '.ts')
+);
 
 const copyAssetsPlugin = {
     name: 'copy-assets',
@@ -73,8 +80,8 @@ const lazyEntriesPlugin = {
     setup(build) {
         const out = build.initialOptions.outdir;
 
-        build.onResolve({ filter: /^\.\/phel(LanguageClient|DebugAdapter)\.js$/ }, (args) => {
-            if (!isSameFile(args.importer, MAIN_ENTRY)) {
+        build.onResolve({ filter: /^\.\/phel(LanguageClient|DebugAdapter|NreplClient)\.js$/ }, (args) => {
+            if (!isSameFile(args.importer, LAZY_IMPORTERS[args.path])) {
                 return null;
             }
             return { path: args.path, external: true };

@@ -3,12 +3,8 @@
 // Print what each bundle in `dist/` is made of, from the metafile esbuild
 // writes on every build (`dist/meta.json`, kept out of the vsix).
 //
-// The extension ships three bundles: `extension.js` (loaded on activation) and
-// the two `extension.js` defers — `phelLanguageClient.js` (only when
-// `phel.lsp.enabled` is on) and `phelDebugAdapter.js` (only once a debug
-// session starts). This report is how we check that split still holds: a
-// dependency that reappears in `extension.js` shows up here as a package row
-// under it.
+// The report checks which packages and entry points are on the activation path.
+//
 //
 // Usage: npm run bundle:report   (bundles for production first, so the numbers
 //                                are the ones users download)
@@ -20,15 +16,8 @@ const path = require('node:path');
 
 const OWN_CODE = 'src/ (this extension)';
 
-/** The bundle activation pays for; the other two are loaded on demand. */
 const MAIN_BUNDLE = 'dist/extension.js';
 
-/**
- * What `extension.js` may weigh, minified. It is 147 KB of our own code today,
- * so this leaves room to grow without leaving room for a deferred bundle to
- * come back: the smallest of those alone is 51 KB. Raise it deliberately, and
- * update the table in `docs/CONTRIBUTING.md` when you do.
- */
 const MAX_MAIN_BYTES = 200_000;
 
 /**
@@ -37,7 +26,7 @@ const MAX_MAIN_BYTES = 200_000;
  * runs on the production metafile in CI, which is what users download.
  */
 const DEFERRED_INPUT =
-    /vscode-languageclient|vscode-jsonrpc|vscode-languageserver|@vscode\/debugadapter|phelDebugAdapter\.ts/;
+    /vscode-languageclient|vscode-jsonrpc|vscode-languageserver|@vscode\/debugadapter|phelDebugAdapter\.ts|phelNreplClient\.ts/;
 
 /**
  * The npm package an input belongs to, or `OWN_CODE` for our own source.

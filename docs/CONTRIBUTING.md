@@ -29,54 +29,34 @@ Useful scripts:
 
 Open the repo in VS Code and press <kbd>F5</kbd>. That starts an Extension Development Host with this extension loaded and source-mapped - set breakpoints in `src/*.ts`, then exercise the extension by opening a `.phel` file in the Host window.
 
-## What ships: three bundles
+## Shipped bundles
 
-`npm run bundle` (esbuild, `esbuild.js`) emits three files into `dist/`, not one:
+| Bundle | Loaded |
+|--------|--------|
+| `extension.js` | On activation |
+| `phelLanguageClient.js` | When `phel.lsp.enabled` is on |
+| `phelDebugAdapter.js` | When a debug session starts |
+| `phelNreplClient.js` | When a project connects to nREPL |
 
-| Bundle | Loaded | Size (minified) |
-|--------|--------|-----------------|
-| `extension.js` | on activation | ~171 KB, 100% our own code |
-| `phelLanguageClient.js` | only when `phel.lsp.enabled` is on | ~348 KB, almost all `vscode-languageclient` |
-| `phelDebugAdapter.js` | only once a debug session starts | ~51 KB, half `@vscode/debugadapter` |
-
-`src/extension.ts` reaches both siblings through `await import('./phelXxx.js')`, and
-a plugin in `esbuild.js` marks exactly those two specifiers external so the main
-bundle keeps the runtime import instead of inlining them. The compiled names are
-the same under `out/` (tsc, F5) as under `dist/` (esbuild), so both trees load
-the same way. Modules both bundles need (`phelExecutable`, `sourceMapManager`, …)
-are duplicated rather than shared; none of them holds module-level state, and the
-whole duplication costs ~10 KB.
-
-Two rules follow. Do not import `./phelLanguageClient` or `./phelDebugAdapter`
-statically from `src/extension.ts` — that puts them back on the activation path.
-Nothing about that would fail on its own, so the build checks the emitted
-`extension.js` for both runtime imports and errors out when one is missing. And
-when adding a heavy dependency, run:
-
-```bash
-npm run bundle:report
-```
-
-which bundles for production and prints each bundle broken down by package,
-read from the metafile esbuild writes to `dist/meta.json` (kept out of the vsix).
-`bundle.itest.ts` asserts the split from the same metafile and loads both
-siblings in a real host, so a regression fails the integration run.
+Use a dynamic import for each deferred bundle. The plugin in `esbuild.js`
+preserves those imports, and the same paths work in both the compiled and
+bundled extension. Run `npm run bundle:report` for current bundle sizes and
+dependencies. `bundle.itest.ts` checks the split and loads each bundle in a
+real VS Code host.
 
 ### Two budgets
 
 Both are cheap to keep and expensive to notice the loss of, so they are gates
 rather than something to read in a report:
 
-| Budget | Where | Today |
-|--------|-------|-------|
-| `dist/extension.js` under 200 000 bytes, and no `vscode-languageclient` / `vscode-jsonrpc` / `vscode-languageserver` / `@vscode/debugadapter` / `phelDebugAdapter.ts` among its inputs | `npm run bundle:check`, in CI right after `npm run tokenize` | 170.5 KB |
-| `activate()` under 750 ms | `activation.itest.ts`, in the integration run | 20-35 ms locally, 80-110 ms on CI's xvfb runner |
+| Budget | Where |
+|--------|-------|
+| `dist/extension.js` stays within 200,000 bytes and excludes the deferred bundles and their dependencies | `npm run bundle:check` |
+| `activate()` under 750 ms | `activation.itest.ts`, in the integration run |
 
 `bundle:check` builds for production and then reads `dist/meta.json`, so it
 judges what users download; `bundle.itest.ts` makes the same split assertion in
-the host, but only ever against the development build. The size ceiling leaves
-room to grow without leaving room for a deferred bundle to slip back in: the
-smaller of the two is 51 KB on its own.
+the host against the development build.
 
 The activation budget is 20x the slowest it has been measured locally, which
 still leaves ~7x headroom over what CI actually reports - the run logs

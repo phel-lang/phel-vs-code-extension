@@ -11,7 +11,8 @@
 
 import * as vscode from 'vscode';
 import { hoverEvalCandidate } from './phelHoverEval';
-import { isErrorResult, type PhelNreplConnection } from './phelNreplClient';
+import type { PhelNreplConnection } from './phelNreplClient';
+import { isErrorResult } from './phelNreplResult';
 import { parseNsForm } from './phelNsAnalyzer';
 import { PHEL_SYMBOL_RE } from './phelSymbolToken';
 import { folderForDocument } from './phelWorkspace';

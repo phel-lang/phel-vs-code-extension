@@ -458,6 +458,11 @@
                 "category": "Phel"
             },
             {
+                "command": "phel.nrepl.restart",
+                "title": "Phel: Restart Project nREPL Server",
+                "category": "Phel"
+            },
+            {
                 "command": "phel.nrepl.eval",
                 "title": "Phel: nREPL Eval Form Under Cursor",
                 "category": "Phel"

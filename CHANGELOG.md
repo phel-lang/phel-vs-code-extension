@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Restart the project's nREPL server from the command palette after editing a PHP class.
+
 ### Changed
 
 - Refresh bundled completion and hover documentation from Phel main.

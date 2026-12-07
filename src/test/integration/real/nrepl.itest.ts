@@ -75,7 +75,63 @@ describe('nREPL against a real Phel server', function () {
         assert.match(hover, /=> 42/);
     });
 
+    it('restarts its PHP process so an edited project class can load again', async function () {
+        await vscode.commands.executeCommand('phel.nrepl.disconnect');
+        await waitFor(
+            'the old port file to disappear',
+            async () => !(await portFile()) || undefined
+        );
+        const configPath = projectPath('phel-config.php');
+        const config = await fs.readFile(configPath, 'utf8');
+        const probe = projectPath('RestartProbe.php');
+        const source = projectPath('src', 'restart_probe.phel');
+        const result = await vscode.workspace.openTextDocument(
+            vscode.Uri.parse('phel-result:last.phel')
+        );
+        const original = '<?php class RestartProbe { function before(): int { return 41; }';
+        try {
+            await fs.writeFile(
+                configPath,
+                config.replace(
+                    'return PhelConfig',
+                    "require_once __DIR__ . '/RestartProbe.php';\nreturn PhelConfig"
+                )
+            );
+            await fs.writeFile(probe, original + '}');
+            await fs.writeFile(
+                source,
+                '(ns demo.restart-probe)\n(php-invoke (new RestartProbe) "before")\n(php-invoke (new RestartProbe) "after")\n'
+            );
+            const doc = await openProject('src', 'restart_probe.phel');
+            const editor = await vscode.window.showTextDocument(doc);
+            const evaluate = async (method: string, value: string): Promise<void> => {
+                const at = positionOf(doc, `"${method}"`, 1);
+                editor.selection = new vscode.Selection(at, at);
+                await vscode.commands.executeCommand('phel.nrepl.eval');
+                await waitFor(
+                    `the eval result ${value}`,
+                    () => result.getText() === value || undefined
+                );
+            };
+            await evaluate('before', '41');
+            await fs.writeFile(probe, original + ' function after(): int { return 42; }}');
+
+            await vscode.commands.executeCommand('phel.nrepl.restart');
+            await waitFor(
+                'the previous eval result to clear',
+                () => result.getText().includes('No result') || undefined
+            );
+            await evaluate('after', '42');
+        } finally {
+            await vscode.commands.executeCommand('phel.nrepl.disconnect');
+            await fs.writeFile(configPath, config);
+            await fs.rm(probe, { force: true });
+            await fs.rm(source, { force: true });
+        }
+    });
+
     it('attaches to a server that is already running, per .nrepl-port', async function () {
+        await vscode.window.showTextDocument(target);
         await waitFor(
             'the previous server to remove its .nrepl-port',
             async () => ((await portFile()) === undefined ? true : undefined),
@@ -96,6 +152,7 @@ describe('nREPL against a real Phel server', function () {
         const hover = await waitFor('the nREPL hover', () => evalHover(), 60_000);
 
         assert.match(hover, /=> 42/);
+        await vscode.commands.executeCommand('phel.nrepl.restart');
         assert.equal(
             await portFile(),
             written,
