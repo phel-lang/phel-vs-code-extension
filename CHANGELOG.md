@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Refresh bundled completion and hover documentation from Phel main.
+
 ### Fixed
 
 - Install the agnostic-ai version required by the repository so the configuration check passes in CI.
