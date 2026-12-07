@@ -28,7 +28,7 @@ import type * as vscode from 'vscode';
 import { asString, asStringList, type BencodeValue, decode, encode } from './bencode';
 import { type PhelInvocation, toInvocation } from './phelInvocation';
 import { NREPL_PORT_FILE, parseNreplPortFile } from './phelNreplPort';
-import type { OpResult } from './phelNreplResult';
+import { sourceInNamespace, type OpResult } from './phelNreplResult';
 export { isErrorResult, type OpResult } from './phelNreplResult';
 import { StringDecoder } from 'node:string_decoder';
 import { promisify } from 'node:util';
@@ -84,8 +84,7 @@ interface PendingOp {
     reject: (err: Error) => void;
     timer: NodeJS.Timeout;
     acc: OpResult;
-    /** Captured `new-session` value (only set for the `clone` op). */
-    newSession?: string;
+    onFrame?: (frame: { [key: string]: BencodeValue }) => void;
 }
 
 /**
@@ -305,9 +304,7 @@ export class PhelNreplConnection {
         if (frame['ex'] !== undefined) {
             op.acc.err += asString(frame['ex']);
         }
-        if (frame['new-session'] !== undefined) {
-            op.newSession = asString(frame['new-session']);
-        }
+        op.onFrame?.(frame);
         const status = asStringList(frame['status']);
         for (const token of status) {
             if (!op.acc.status.includes(token)) {
@@ -318,28 +315,21 @@ export class PhelNreplConnection {
             clearTimeout(op.timer);
             this.pending.delete(id);
             op.resolve(op.acc);
+            if (
+                this.sessionId &&
+                (status.includes('session-closed') || status.includes('unknown-session'))
+            ) {
+                this.handleClose();
+            }
         }
     }
 
-    private send(op: { [key: string]: BencodeValue }, timeoutMs?: number): Promise<OpResult> {
-        const { promise } = this.sendTracked(op, timeoutMs);
-        return promise;
-    }
-
-    /**
-     * Send an op and return both the result promise and the pending record, so
-     * callers that need response fields outside `OpResult` (e.g. `clone`'s
-     * `new-session`) can read them once the promise resolves.
-     */
-    private sendTracked(
+    private send(
         op: { [key: string]: BencodeValue },
-        timeoutMs = OP_TIMEOUT_MS
-    ): {
-        promise: Promise<OpResult>;
-        getNewSession: () => string | undefined;
-    } {
-        let pendingRef: PendingOp | undefined;
-        const promise = new Promise<OpResult>((resolve, reject) => {
+        timeoutMs = OP_TIMEOUT_MS,
+        onFrame?: PendingOp['onFrame']
+    ): Promise<OpResult> {
+        return new Promise<OpResult>((resolve, reject) => {
             if (!this.socket || this.disposed) {
                 reject(new Error('nREPL connection is not open.'));
                 return;
@@ -359,18 +349,28 @@ export class PhelNreplConnection {
                 reject,
                 timer,
                 acc: { values: [], out: '', err: '', status: [] },
+                onFrame,
             };
-            pendingRef = pending;
             this.pending.set(id, pending);
             this.socket.write(encode(frame));
         });
-        return { promise, getNewSession: () => pendingRef?.newSession };
+    }
+
+    async requestFields(op: {
+        [key: string]: BencodeValue;
+    }): Promise<{ [key: string]: BencodeValue }> {
+        const response: { [key: string]: BencodeValue } = Object.create(null);
+        const result = await this.send(op, undefined, (frame) => Object.assign(response, frame));
+        if (result.status.includes('error') || result.status.includes('unknown-op')) {
+            throw new Error(
+                asString(response['message']) || result.err || `nREPL ${op['op']} failed.`
+            );
+        }
+        return response;
     }
 
     private async cloneSession(): Promise<string> {
-        const { promise, getNewSession } = this.sendTracked({ op: 'clone' });
-        await promise;
-        return getNewSession() ?? '';
+        return asString((await this.requestFields({ op: 'clone' }))['new-session']);
     }
 
     /**
@@ -379,18 +379,7 @@ export class PhelNreplConnection {
      * before that.
      */
     eval(code: string, ns?: string, timeoutMs?: number): Promise<OpResult> {
-        // The server evaluates in the session's current namespace and has no
-        // `ns` op param, so switch the session first with an in-ns form when a
-        // namespace is requested. (`*ns*` tracking across evals lives in the
-        // session, so this persists for follow-up evals in the same file.)
-        //
-        // The name goes in as a string, not as `'quoted`: Phel's `in-ns` takes
-        // a symbol or a string and the reader turns `'x` into `(quote x)`, so
-        // the quoted spelling reaches it as a list and every namespaced eval
-        // comes back `AnalyzerException: First argument of 'in-ns must be a
-        // Symbol or String`.
-        const source = ns ? `(in-ns "${ns}")\n${code}` : code;
-        return this.send({ op: 'eval', code: source }, timeoutMs);
+        return this.send({ op: 'eval', code: sourceInNamespace(code, ns) }, timeoutMs);
     }
 
     /**
@@ -484,7 +473,14 @@ export class PhelNreplConnection {
         }
         this.disposed = true;
         this.failAllPending(new Error(message));
-        this.socket?.destroy();
+        if (this.attached && this.socket && this.sessionId && !this.socket.destroyed) {
+            const socket = this.socket;
+            socket.setTimeout(2_000, () => socket.destroy());
+            socket.unref();
+            socket.end(encode({ op: 'close', id: String(this.nextId++), session: this.sessionId }));
+        } else {
+            this.socket?.destroy();
+        }
         this.socket = undefined;
         if (this.proc && !this.proc.killed) {
             this.proc.kill();

@@ -17,3 +17,7 @@ export function isErrorResult(result: OpResult): boolean {
         result.err.trim() !== ''
     );
 }
+
+export function sourceInNamespace(code: string, ns?: string): string {
+    return ns ? `(in-ns "${ns}")\n${code}` : code;
+}

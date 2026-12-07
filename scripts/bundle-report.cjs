@@ -26,7 +26,7 @@ const MAX_MAIN_BYTES = 200_000;
  * runs on the production metafile in CI, which is what users download.
  */
 const DEFERRED_INPUT =
-    /vscode-languageclient|vscode-jsonrpc|vscode-languageserver|@vscode\/debugadapter|phelDebugAdapter\.ts|phelNreplClient\.ts/;
+    /vscode-languageclient|vscode-jsonrpc|vscode-languageserver|@vscode\/debugadapter|phelDebugAdapter\.ts|phelNrepl(?:Client|Inspector)\.ts/;
 
 /**
  * The npm package an input belongs to, or `OWN_CODE` for our own source.

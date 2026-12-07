@@ -4,6 +4,7 @@
 
 ### Added
 
+- Evaluate a form and expand its value in the nREPL inspector on a runtime that supports inspection.
 - Restart the project's nREPL server from the command palette after editing a PHP class.
 
 ### Changed

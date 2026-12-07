@@ -36,6 +36,7 @@ const LAZY_IMPORTERS = {
     './phelLanguageClient.js': MAIN_ENTRY,
     './phelDebugAdapter.js': MAIN_ENTRY,
     './phelNreplClient.js': 'src/phelNreplProvider.ts',
+    './phelNreplInspector.js': 'src/phelNreplProvider.ts',
 };
 const LAZY_ENTRIES = Object.keys(LAZY_IMPORTERS).map((specifier) =>
     specifier.replace('./', 'src/').replace(/\.js$/, '.ts')
@@ -80,7 +81,7 @@ const lazyEntriesPlugin = {
     setup(build) {
         const out = build.initialOptions.outdir;
 
-        build.onResolve({ filter: /^\.\/phel(LanguageClient|DebugAdapter|NreplClient)\.js$/ }, (args) => {
+        build.onResolve({ filter: /^\.\/phel(LanguageClient|DebugAdapter|NreplClient|NreplInspector)\.js$/ }, (args) => {
             if (!isSameFile(args.importer, LAZY_IMPORTERS[args.path])) {
                 return null;
             }

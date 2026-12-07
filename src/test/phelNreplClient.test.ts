@@ -14,12 +14,14 @@ import * as path from 'node:path';
 import type * as vscode from 'vscode';
 import { asString, type BencodeValue, decode, encode } from '../bencode';
 import { NREPL_PORT_FILE } from '../phelNreplPort';
+import { startInspection } from '../phelNreplInspection';
 import { PhelNreplConnection } from '../phelNreplClient';
 
 type Frame = { [key: string]: BencodeValue };
 
 interface FakeServer {
     port: number;
+    capabilities: string[];
     /** Every op frame the client sent, in order. */
     received: Frame[];
     close: () => Promise<void>;
@@ -31,6 +33,7 @@ interface FakeServer {
  */
 function startFakeNrepl(): Promise<FakeServer> {
     const received: Frame[] = [];
+    const capabilities: string[] = [];
     const sockets: net.Socket[] = [];
     const server = net.createServer((socket) => {
         sockets.push(socket);
@@ -43,7 +46,7 @@ function startFakeNrepl(): Promise<FakeServer> {
             for (const value of values) {
                 const frame = value as Frame;
                 received.push(frame);
-                const reply = replyTo(frame);
+                const reply = replyTo(frame, capabilities);
                 if (reply) {
                     socket.write(encode(reply));
                 }
@@ -55,6 +58,7 @@ function startFakeNrepl(): Promise<FakeServer> {
             const { port } = server.address() as net.AddressInfo;
             resolve({
                 port,
+                capabilities,
                 received,
                 close: () =>
                     new Promise((done) => {
@@ -68,7 +72,7 @@ function startFakeNrepl(): Promise<FakeServer> {
     });
 }
 
-function replyTo(frame: Frame): Frame | undefined {
+function replyTo(frame: Frame, capabilities: string[]): Frame | undefined {
     const id = asString(frame['id']);
     switch (asString(frame['op'])) {
         case 'clone':
@@ -76,7 +80,30 @@ function replyTo(frame: Frame): Frame | undefined {
         case 'interrupt':
             return { id, status: ['done', 'session-idle'] };
         case 'describe':
-            return { id, status: ['done'] };
+            return {
+                id,
+                ops: Object.fromEntries(capabilities.map((op) => [op, []])),
+                status: ['done'],
+            };
+        case 'phel-inspect-start':
+            return {
+                id,
+                inspection: 'root',
+                root: { handle: 'root', kind: 'collection', preview: '[...]', expandable: 1 },
+                status: ['done'],
+            };
+        case 'phel-inspect-page':
+            return {
+                id,
+                inspection: 'root',
+                handle: 'root',
+                children: [],
+                'next-offset': -1,
+                truncated: 1,
+                status: ['done'],
+            };
+        case 'phel-inspect-release':
+            return { id, released: 1, status: ['done'] };
         default:
             return undefined; // notably `eval`: the client has to time out
     }
@@ -109,6 +136,35 @@ describe('PhelNreplConnection', function () {
         assert.equal(conn.connected, true);
         assert.equal(conn.attached, true, 'no server was started, so this is an attach');
         assert.equal(asString(server.received[0]['op']), 'clone');
+    });
+
+    it('leaves evaluation to the caller when inspection is not advertised', async function () {
+        assert.equal(await startInspection(conn, '(inc 1)'), undefined);
+        assert.deepEqual(
+            server.received.map((frame) => frame['op']),
+            ['clone', 'describe']
+        );
+    });
+
+    it('starts, pages, and releases a value in the same session', async function () {
+        server.capabilities.push('phel-inspect-start', 'phel-inspect-page', 'phel-inspect-release');
+        const inspection = await startInspection(conn, '(range 1000)', 'demo.core');
+        assert.ok(inspection);
+        assert.equal(inspection.root.expandable, true);
+        assert.deepEqual(
+            server.received.map((frame) => frame['op']),
+            ['clone', 'describe', 'phel-inspect-start']
+        );
+        assert.deepEqual(await inspection.page(inspection.root.handle, 0), {
+            children: [],
+            nextOffset: -1,
+            truncated: true,
+        });
+        await inspection.release();
+        assert.equal(server.received[2]['code'], '(in-ns "demo.core")\n(range 1000)');
+        assert.equal(server.received[3]['limit'], 16);
+        assert.equal(server.received[4]['inspection'], 'root');
+        assert.ok(server.received.slice(1).every((frame) => frame['session'] === 'session-1'));
     });
 
     it('gives up on an op after its own timeout', async function () {

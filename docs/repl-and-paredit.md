@@ -48,6 +48,14 @@ per-session `*1`/`*2`/`*3` ring, but surfaces it as fields on the response
 frame — those names are not bound in the namespace your code compiles in, so
 nothing is re-read from the runtime to fill this document.
 
+### Inspect a value (nREPL)
+
+Run **Phel: nREPL Evaluate and Inspect Form** to evaluate the form under the
+cursor and open its value in the Explorer. Expand a row to fetch its children.
+Select **Load more** for the next page. The view shows each value's kind,
+preview, and any truncation. Disconnecting or restarting clears the view.
+With older servers, the command opens the printed result.
+
 ### Hover evaluation (nREPL)
 
 While a connection is live for the folder, hovering a **symbol** also shows what
