@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import type { NreplOutput, PhelNreplConnection } from './phelNreplClient';
-import { type Inspection, startInspection } from './phelNreplInspection';
+import { type Inspection, InspectionUnavailable, startInspection } from './phelNreplInspection';
 
 type Node = Inspection['root'];
 
@@ -89,6 +89,9 @@ export class PhelNreplInspector
             if (inspection.output) {
                 output.appendLine(inspection.output);
             }
+            if (inspection.outputTruncated) {
+                output.appendLine('nREPL inspection output was truncated by the server.');
+            }
             this.root = new ValueItem(inspection.root, inspection);
             this.view.message = undefined;
             this.changes.fire(undefined);
@@ -100,10 +103,10 @@ export class PhelNreplInspector
         }
     }
 
-    clearConnection(conn: PhelNreplConnection): void {
+    clearConnection(conn: PhelNreplConnection, release = true): void {
         if (this.conn === conn) {
             const inspection = this.clear();
-            if (conn.connected) {
+            if (release && conn.connected) {
                 void inspection?.release().catch(() => undefined);
             }
         }
@@ -165,7 +168,18 @@ export class PhelNreplInspector
                     }
                     return children;
                 },
-                () => [...prior, nextPage(offset, 'Could not load children. Retry')]
+                (error) => {
+                    if (
+                        error instanceof InspectionUnavailable &&
+                        this.root?.inspection === item.inspection
+                    ) {
+                        this.clear();
+                        this.view.message =
+                            'This inspection expired. Evaluate a form to start another inspection.';
+                        return [];
+                    }
+                    return [...prior, nextPage(offset, 'Could not load children. Retry')];
+                }
             )
             .then((children) => {
                 item.children = children;

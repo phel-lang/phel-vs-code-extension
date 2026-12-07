@@ -34,7 +34,26 @@ describe('the nREPL inspector against a real Phel', function () {
             assert.equal(extended.length, 33);
             assert.match(String(extended[16].description), /integer 16/);
 
-            tree.clearConnection(conn);
+            const { session } = await conn.requestFields({ op: 'describe' });
+            assert.equal(typeof session, 'string');
+            const second = await PhelNreplConnection.connect(
+                projectFolder(),
+                silentOutput,
+                projectPath('bin', 'phel')
+            );
+            try {
+                await second.requestFields({ op: 'close', session });
+                const lastPage = extended[32].command;
+                assert.ok(lastPage);
+                await vscode.commands.executeCommand(
+                    lastPage.command,
+                    ...(lastPage.arguments ?? [])
+                );
+            } finally {
+                second.dispose();
+            }
+            assert.equal(conn.connected, true);
+            assert.notEqual((await conn.requestFields({ op: 'describe' }))['session'], session);
             assert.deepEqual(await tree.getChildren(), []);
             assert.deepEqual(await tree.getChildren(root), []);
         } finally {

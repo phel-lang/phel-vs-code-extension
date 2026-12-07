@@ -22,6 +22,7 @@ type Frame = { [key: string]: BencodeValue };
 interface FakeServer {
     port: number;
     capabilities: string[];
+    closeFrame: Promise<Frame>;
     /** Every op frame the client sent, in order. */
     received: Frame[];
     close: () => Promise<void>;
@@ -34,6 +35,10 @@ interface FakeServer {
 function startFakeNrepl(): Promise<FakeServer> {
     const received: Frame[] = [];
     const capabilities: string[] = [];
+    let recordClose: (frame: Frame) => void = () => undefined;
+    const closeFrame = new Promise<Frame>((resolve) => {
+        recordClose = resolve;
+    });
     const sockets: net.Socket[] = [];
     const server = net.createServer((socket) => {
         sockets.push(socket);
@@ -46,6 +51,9 @@ function startFakeNrepl(): Promise<FakeServer> {
             for (const value of values) {
                 const frame = value as Frame;
                 received.push(frame);
+                if (frame['op'] === 'close') {
+                    recordClose(frame);
+                }
                 const reply = replyTo(frame, capabilities);
                 if (reply) {
                     socket.write(encode(reply));
@@ -59,6 +67,7 @@ function startFakeNrepl(): Promise<FakeServer> {
             resolve({
                 port,
                 capabilities,
+                closeFrame,
                 received,
                 close: () =>
                     new Promise((done) => {
@@ -173,6 +182,16 @@ describe('PhelNreplConnection', function () {
         // Not the shared 60 s: the per-op value is what applied.
         const elapsed = Date.now() - started;
         assert.ok(elapsed < 1000, `the op waited ${elapsed}ms for a 40ms timeout`);
+    });
+
+    it('replaces the session when an operation that retains a server value times out', async function () {
+        await assert.rejects(
+            conn.requestFields({ op: 'silent' }, { timeoutMs: 40, closeOnTimeout: true }),
+            /timed out/
+        );
+        assert.equal(conn.connected, true);
+        assert.equal((await server.closeFrame)['session'], 'session-1');
+        assert.equal(server.received.filter((frame) => frame['op'] === 'clone').length, 2);
     });
 
     it('sends the requested namespace as an in-ns form ahead of the code', async function () {

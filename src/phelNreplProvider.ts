@@ -132,8 +132,10 @@ function openConnection(
                 resolvePhelExecutable('repl.command', folder),
                 () => {
                     if (opened !== undefined && connections.get(key) === opened) {
-                        invalidateResults(opened);
-                        phelRuntimeState.set('nrepl', key, 'disconnected');
+                        invalidateResults(opened, false);
+                        if (!opened.connected) {
+                            phelRuntimeState.set('nrepl', key, 'disconnected');
+                        }
                     }
                 }
             );
@@ -284,8 +286,8 @@ function rememberResult(conn: PhelNreplConnection, result: OpResult): void {
     }
 }
 
-function invalidateResults(conn: PhelNreplConnection): void {
-    inspector?.clearConnection(conn);
+function invalidateResults(conn: PhelNreplConnection, releaseInspection = true): void {
+    inspector?.clearConnection(conn, releaseInspection);
     lastResult?.clear(conn);
     inlineEval?.clearFolder(conn.folder);
 }

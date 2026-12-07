@@ -22,9 +22,12 @@ interface InspectionPage {
     truncated: boolean;
 }
 
+export class InspectionUnavailable extends Error {}
+
 export interface Inspection {
     root: InspectionNode;
     output: string;
+    outputTruncated: boolean;
     page(handle: string, offset: number): Promise<InspectionPage>;
     release(): Promise<void>;
 }
@@ -74,10 +77,12 @@ export async function startInspection(
         return undefined;
     }
 
-    const response = await conn.requestFields({
-        op: START,
-        code: sourceInNamespace(source, namespace),
-    });
+    const response = await conn
+        .requestFields(
+            { op: START, code: sourceInNamespace(source, namespace) },
+            { closeOnTimeout: true }
+        )
+        .catch((error) => expiredInspection(conn, error));
     const inspection = response['inspection'];
     if (typeof inspection !== 'string') {
         throw new Error('The nREPL inspector did not return a handle.');
@@ -96,15 +101,18 @@ export async function startInspection(
     return {
         root,
         output: typeof response['out'] === 'string' ? response['out'] : '',
+        outputTruncated: response['output-truncated'] === 1,
         release,
         async page(handle, offset) {
-            const response = await conn.requestFields({
-                op: PAGE,
-                inspection,
-                handle,
-                offset,
-                limit: PAGE_SIZE,
-            });
+            const response = await conn
+                .requestFields({
+                    op: PAGE,
+                    inspection,
+                    handle,
+                    offset,
+                    limit: PAGE_SIZE,
+                })
+                .catch((error) => expiredInspection(conn, error));
             const children = response['children'];
             const nextOffset = response['next-offset'];
             if (
@@ -124,4 +132,17 @@ export async function startInspection(
             };
         },
     };
+}
+
+async function expiredInspection(conn: PhelNreplConnection, error: unknown): Promise<never> {
+    if (error instanceof Error) {
+        if (error.message === 'Inspection requires a live session.') {
+            await conn.invalidateSession();
+            throw new InspectionUnavailable(error.message);
+        }
+        if (error.message.startsWith('Unknown or released inspection')) {
+            throw new InspectionUnavailable(error.message);
+        }
+    }
+    throw error;
 }
