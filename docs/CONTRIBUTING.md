@@ -37,6 +37,7 @@ Open the repo in VS Code and press <kbd>F5</kbd>. That starts an Extension Devel
 | `phelLanguageClient.js` | When `phel.lsp.enabled` is on |
 | `phelDebugAdapter.js` | When a debug session starts |
 | `phelNreplClient.js` | When a project connects to nREPL |
+| `phelNreplInspector.js` | When a user opens the nREPL inspector |
 
 Use a dynamic import for each deferred bundle. The plugin in `esbuild.js`
 preserves those imports, and the same paths work in both the compiled and

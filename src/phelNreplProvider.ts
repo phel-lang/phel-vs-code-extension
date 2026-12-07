@@ -41,9 +41,11 @@ import {
     type PhelTestSummary,
 } from './phelNreplTestReport';
 import { phelRuntimeState } from './phelRuntimeState';
+import type { PhelNreplInspector } from './phelNreplInspector';
 
 let inlineEval: PhelInlineEval | undefined;
 let lastResult: LastResultDocument | undefined;
+let inspector: PhelNreplInspector | undefined;
 
 const OUTPUT_CHANNEL_NAME = 'Phel nREPL';
 const DEFTEST_HEAD_RE = /^\(deftest\s+(?:\^\S+\s+)*([^\s()[\]{}]+)/;
@@ -130,8 +132,10 @@ function openConnection(
                 resolvePhelExecutable('repl.command', folder),
                 () => {
                     if (opened !== undefined && connections.get(key) === opened) {
-                        invalidateResults(opened);
-                        phelRuntimeState.set('nrepl', key, 'disconnected');
+                        invalidateResults(opened, false);
+                        if (!opened.connected) {
+                            phelRuntimeState.set('nrepl', key, 'disconnected');
+                        }
                     }
                 }
             );
@@ -282,7 +286,8 @@ function rememberResult(conn: PhelNreplConnection, result: OpResult): void {
     }
 }
 
-function invalidateResults(conn: PhelNreplConnection): void {
+function invalidateResults(conn: PhelNreplConnection, releaseInspection = true): void {
+    inspector?.clearConnection(conn, releaseInspection);
     lastResult?.clear(conn);
     inlineEval?.clearFolder(conn.folder);
 }
@@ -395,6 +400,37 @@ async function evalForm(): Promise<void> {
         const result = await conn.eval(form.text, nsFor(doc));
         reportResult('eval', result);
         rememberResult(conn, result);
+    });
+}
+
+async function inspectForm(context: vscode.ExtensionContext): Promise<void> {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor || editor.document.languageId !== 'phel') {
+        return;
+    }
+    const doc = editor.document;
+    const form = topLevelFormAt(doc.getText(), doc.offsetAt(editor.selection.active));
+    if (!form) {
+        void vscode.window.showWarningMessage('No Phel form under cursor.');
+        return;
+    }
+    await withConnection(doc, async (conn) => {
+        if (!inspector) {
+            const { PhelNreplInspector } = await import('./phelNreplInspector.js');
+            if (!inspector) {
+                inspector = new PhelNreplInspector();
+                context.subscriptions.push(inspector);
+            }
+        }
+        if (!(await inspector.inspect(conn, form.text, nsFor(doc), channel()))) {
+            const result = await conn.eval(form.text, nsFor(doc));
+            reportResult('eval', result);
+            rememberResult(conn, result);
+            void vscode.window.showInformationMessage(
+                'This nREPL server does not support inspection. Showing the printed result.'
+            );
+            await showResult();
+        }
     });
 }
 
@@ -647,8 +683,8 @@ async function restart(): Promise<void> {
 function disconnectFolder(key: string): void {
     const conn = connections.get(key);
     if (conn) {
-        conn.dispose();
         invalidateResults(conn);
+        conn.dispose();
     }
     connections.delete(key);
     if (connecting.has(key)) {
@@ -693,6 +729,7 @@ export function registerNreplCommands(context: vscode.ExtensionContext): void {
         vscode.commands.registerCommand('phel.nrepl.evalToComment', evalToComment),
         vscode.commands.registerCommand('phel.nrepl.evalAndReplace', evalAndReplace),
         vscode.commands.registerCommand('phel.nrepl.showResult', showResult),
+        vscode.commands.registerCommand('phel.nrepl.inspectForm', () => inspectForm(context)),
         vscode.commands.registerCommand('phel.nrepl.loadFile', loadFile),
         vscode.commands.registerCommand('phel.nrepl.reload', () => reload(false)),
         vscode.commands.registerCommand('phel.nrepl.reloadAll', () => reload(true)),

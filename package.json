@@ -71,6 +71,15 @@
         "onWebviewPanel:phel.docs"
     ],
     "contributes": {
+        "views": {
+            "explorer": [
+                {
+                    "id": "phel.nreplInspector",
+                    "name": "Phel Value Inspector",
+                    "when": "phel.nreplInspector"
+                }
+            ]
+        },
         "languages": [
             {
                 "id": "phel",
@@ -485,6 +494,11 @@
             {
                 "command": "phel.nrepl.evalAndReplace",
                 "title": "Phel: nREPL Evaluate and Replace Form",
+                "category": "Phel"
+            },
+            {
+                "command": "phel.nrepl.inspectForm",
+                "title": "Phel: nREPL Evaluate and Inspect Form",
                 "category": "Phel"
             },
             {

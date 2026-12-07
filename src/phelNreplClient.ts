@@ -28,7 +28,7 @@ import type * as vscode from 'vscode';
 import { asString, asStringList, type BencodeValue, decode, encode } from './bencode';
 import { type PhelInvocation, toInvocation } from './phelInvocation';
 import { NREPL_PORT_FILE, parseNreplPortFile } from './phelNreplPort';
-import type { OpResult } from './phelNreplResult';
+import { sourceInNamespace, type OpResult } from './phelNreplResult';
 export { isErrorResult, type OpResult } from './phelNreplResult';
 import { StringDecoder } from 'node:string_decoder';
 import { promisify } from 'node:util';
@@ -79,13 +79,14 @@ export interface NreplOutput {
     appendLine(line: string): void;
 }
 
+class NreplTimeoutError extends Error {}
+
 interface PendingOp {
     resolve: (result: OpResult) => void;
     reject: (err: Error) => void;
     timer: NodeJS.Timeout;
     acc: OpResult;
-    /** Captured `new-session` value (only set for the `clone` op). */
-    newSession?: string;
+    onFrame?: (frame: { [key: string]: BencodeValue }) => void;
 }
 
 /**
@@ -97,6 +98,7 @@ export class PhelNreplConnection {
     private usesShell = false;
     private socket?: net.Socket;
     private sessionId = '';
+    private recovering?: Promise<void>;
     private buffer = Buffer.alloc(0);
     private nextId = 1;
     private readonly pending = new Map<string, PendingOp>();
@@ -106,22 +108,21 @@ export class PhelNreplConnection {
         readonly folder: vscode.WorkspaceFolder,
         private readonly output: NreplOutput,
         private readonly command: string,
-        private readonly onClose?: () => void
+        private readonly onSessionReset?: () => void
     ) {}
 
     /**
      * `command` is the resolved Phel CLI, passed in rather than read from the
      * configuration here, so this module needs `vscode` for types only.
-     * `onClose` fires when the socket goes away on its own, which `dispose`
-     * (the explicit disconnect) does not count as.
+     * `onSessionReset` fires when the session is replaced or the socket closes unexpectedly.
      */
     static async connect(
         folder: vscode.WorkspaceFolder,
         output: NreplOutput,
         command: string,
-        onClose?: () => void
+        onSessionReset?: () => void
     ): Promise<PhelNreplConnection> {
-        const conn = new PhelNreplConnection(folder, output, command, onClose);
+        const conn = new PhelNreplConnection(folder, output, command, onSessionReset);
         try {
             await conn.startServerAndConnect();
             return conn;
@@ -132,7 +133,11 @@ export class PhelNreplConnection {
     }
 
     get connected(): boolean {
-        return !this.disposed && this.socket !== undefined && this.sessionId !== '';
+        return (
+            !this.disposed &&
+            this.socket !== undefined &&
+            (this.sessionId !== '' || this.recovering !== undefined)
+        );
     }
 
     /** True when this connection joined a server the user started, rather than its own. */
@@ -305,9 +310,7 @@ export class PhelNreplConnection {
         if (frame['ex'] !== undefined) {
             op.acc.err += asString(frame['ex']);
         }
-        if (frame['new-session'] !== undefined) {
-            op.newSession = asString(frame['new-session']);
-        }
+        op.onFrame?.(frame);
         const status = asStringList(frame['status']);
         for (const token of status) {
             if (!op.acc.status.includes(token)) {
@@ -318,28 +321,32 @@ export class PhelNreplConnection {
             clearTimeout(op.timer);
             this.pending.delete(id);
             op.resolve(op.acc);
+            if (
+                this.sessionId &&
+                asString(frame['session']) === this.sessionId &&
+                (status.includes('session-closed') || status.includes('unknown-session'))
+            ) {
+                void this.invalidateSession();
+            }
         }
     }
 
-    private send(op: { [key: string]: BencodeValue }, timeoutMs?: number): Promise<OpResult> {
-        const { promise } = this.sendTracked(op, timeoutMs);
-        return promise;
+    private send(
+        op: { [key: string]: BencodeValue },
+        timeoutMs = OP_TIMEOUT_MS,
+        onFrame?: PendingOp['onFrame']
+    ): Promise<OpResult> {
+        return this.recovering
+            ? this.recovering.then(() => this.sendNow(op, timeoutMs, onFrame))
+            : this.sendNow(op, timeoutMs, onFrame);
     }
 
-    /**
-     * Send an op and return both the result promise and the pending record, so
-     * callers that need response fields outside `OpResult` (e.g. `clone`'s
-     * `new-session`) can read them once the promise resolves.
-     */
-    private sendTracked(
+    private sendNow(
         op: { [key: string]: BencodeValue },
-        timeoutMs = OP_TIMEOUT_MS
-    ): {
-        promise: Promise<OpResult>;
-        getNewSession: () => string | undefined;
-    } {
-        let pendingRef: PendingOp | undefined;
-        const promise = new Promise<OpResult>((resolve, reject) => {
+        timeoutMs = OP_TIMEOUT_MS,
+        onFrame?: PendingOp['onFrame']
+    ): Promise<OpResult> {
+        return new Promise<OpResult>((resolve, reject) => {
             if (!this.socket || this.disposed) {
                 reject(new Error('nREPL connection is not open.'));
                 return;
@@ -351,7 +358,7 @@ export class PhelNreplConnection {
             }
             const timer = setTimeout(() => {
                 this.pending.delete(id);
-                reject(new Error(`nREPL op "${asString(op['op'])}" timed out.`));
+                reject(new NreplTimeoutError(`nREPL op "${asString(op['op'])}" timed out.`));
             }, timeoutMs);
             timer.unref(); // a pending timeout must not keep the host process alive
             const pending: PendingOp = {
@@ -359,18 +366,43 @@ export class PhelNreplConnection {
                 reject,
                 timer,
                 acc: { values: [], out: '', err: '', status: [] },
+                onFrame,
             };
-            pendingRef = pending;
             this.pending.set(id, pending);
             this.socket.write(encode(frame));
         });
-        return { promise, getNewSession: () => pendingRef?.newSession };
+    }
+
+    async requestFields(
+        op: { [key: string]: BencodeValue },
+        { timeoutMs, closeOnTimeout }: { timeoutMs?: number; closeOnTimeout?: boolean } = {}
+    ): Promise<{ [key: string]: BencodeValue }> {
+        const response: { [key: string]: BencodeValue } = Object.create(null);
+        const result = await this.send(op, timeoutMs, (frame) =>
+            Object.assign(response, frame)
+        ).catch(async (error) => {
+            if (closeOnTimeout && error instanceof NreplTimeoutError) {
+                await this.invalidateSession();
+            }
+            throw error;
+        });
+        if (result.status.includes('error') || result.status.includes('unknown-op')) {
+            throw new Error(
+                asString(response['message']) || result.err || `nREPL ${op['op']} failed.`
+            );
+        }
+        return response;
     }
 
     private async cloneSession(): Promise<string> {
-        const { promise, getNewSession } = this.sendTracked({ op: 'clone' });
-        await promise;
-        return getNewSession() ?? '';
+        let session = '';
+        await this.sendNow({ op: 'clone' }, undefined, (frame) => {
+            session = asString(frame['new-session']) || session;
+        });
+        if (!session) {
+            throw new Error('The nREPL server did not clone a session.');
+        }
+        return session;
     }
 
     /**
@@ -379,18 +411,7 @@ export class PhelNreplConnection {
      * before that.
      */
     eval(code: string, ns?: string, timeoutMs?: number): Promise<OpResult> {
-        // The server evaluates in the session's current namespace and has no
-        // `ns` op param, so switch the session first with an in-ns form when a
-        // namespace is requested. (`*ns*` tracking across evals lives in the
-        // session, so this persists for follow-up evals in the same file.)
-        //
-        // The name goes in as a string, not as `'quoted`: Phel's `in-ns` takes
-        // a symbol or a string and the reader turns `'x` into `(quote x)`, so
-        // the quoted spelling reaches it as a list and every namespaced eval
-        // comes back `AnalyzerException: First argument of 'in-ns must be a
-        // Symbol or String`.
-        const source = ns ? `(in-ns "${ns}")\n${code}` : code;
-        return this.send({ op: 'eval', code: source }, timeoutMs);
+        return this.send({ op: 'eval', code: sourceInNamespace(code, ns) }, timeoutMs);
     }
 
     /**
@@ -436,13 +457,41 @@ export class PhelNreplConnection {
         }
         this.failAllPending(new Error('nREPL connection closed.'));
         this.sessionId = '';
+        this.socket?.destroy();
+        this.socket = undefined;
         // Reap the server process if it outlived the socket so it isn't orphaned
         // until the next explicit disconnect.
         if (this.proc && !this.proc.killed) {
             this.proc.kill();
         }
         this.proc = undefined;
-        this.onClose?.();
+        this.onSessionReset?.();
+    }
+
+    async invalidateSession(): Promise<void> {
+        if (this.recovering || !this.connected) {
+            return this.recovering;
+        }
+        const previous = this.sessionId;
+        this.sessionId = '';
+        const reason = new Error('The nREPL session expired.');
+        this.failAllPending(reason);
+        this.recovering = Promise.resolve()
+            .then(async () => {
+                void this.sendNow({ op: 'close', session: previous }, INTERRUPT_TIMEOUT_MS).catch(
+                    () => undefined
+                );
+                this.sessionId = await this.cloneSession();
+            })
+            .catch((error) => {
+                this.output.appendLine(`Could not replace the stale nREPL session: ${error}`);
+                this.handleClose();
+            })
+            .finally(() => {
+                this.recovering = undefined;
+            });
+        this.onSessionReset?.();
+        return this.recovering;
     }
 
     async stopForRestart(): Promise<void> {
@@ -484,7 +533,14 @@ export class PhelNreplConnection {
         }
         this.disposed = true;
         this.failAllPending(new Error(message));
-        this.socket?.destroy();
+        if (this.attached && this.socket && this.sessionId && !this.socket.destroyed) {
+            const socket = this.socket;
+            socket.setTimeout(2_000, () => socket.destroy());
+            socket.unref();
+            socket.end(encode({ op: 'close', id: String(this.nextId++), session: this.sessionId }));
+        } else {
+            this.socket?.destroy();
+        }
         this.socket = undefined;
         if (this.proc && !this.proc.killed) {
             this.proc.kill();

@@ -29,13 +29,14 @@ describe('shipped bundles', function () {
             'dist/phelDebugAdapter.js',
             'dist/phelLanguageClient.js',
             'dist/phelNreplClient.js',
+            'dist/phelNreplInspector.js',
         ]);
     });
 
     it('keeps the language client and the debug adapter out of the activation bundle', function () {
         const inputs = Object.keys(metafile.outputs['dist/extension.js'].inputs);
         const leaked = inputs.filter((input) =>
-            /vscode-languageclient|vscode-jsonrpc|vscode-languageserver|@vscode\/debugadapter|phelDebugAdapter\.ts|phelNreplClient\.ts/.test(
+            /vscode-languageclient|vscode-jsonrpc|vscode-languageserver|@vscode\/debugadapter|phelDebugAdapter\.ts|phelNrepl(?:Client|Inspector)\.ts/.test(
                 input
             )
         );
@@ -55,6 +56,9 @@ describe('shipped bundles', function () {
 
         const nrepl = await importDist('phelNreplClient.js');
         assert.equal(typeof nrepl.PhelNreplConnection, 'function');
+
+        const inspector = await importDist('phelNreplInspector.js');
+        assert.equal(typeof inspector.PhelNreplInspector, 'function');
     });
 });
 
