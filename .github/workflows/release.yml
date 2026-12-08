@@ -1,15 +1,7 @@
 name: Release
 
 # Manual release: bump version, package the vsix, push the tag, create the
-# GitHub Release, and (optionally) publish to the VS Code Marketplace.
-#
-# Three modes via inputs:
-#   * dry_run = true                     -> bump + package, no push, no publish.
-#   * publish_marketplace = false        -> push tag, create GH release with
-#                                          vsix attached. You upload the vsix
-#                                          to the Marketplace web UI yourself.
-#   * publish_marketplace = true         -> full automation. Requires the
-#                                          `VSCE_PAT` repo secret.
+# GitHub Release, and publish to the configured registries.
 
 on:
   workflow_dispatch:
@@ -33,8 +25,13 @@ on:
         required: false
         type: boolean
         default: false
+      open_vsx_release:
+        description: 'Existing GitHub release tag to publish to Open VSX without cutting a release'
+        required: false
+        type: string
+        default: ''
       dry_run:
-        description: 'Dry run: skip git push, GH release, and Marketplace publish'
+        description: 'Dry run: skip git push, GitHub release, and registry publishing'
         required: false
         type: boolean
         default: false
@@ -63,6 +60,7 @@ jobs:
           cache: npm
 
       - name: Configure git author
+        if: inputs.open_vsx_release == ''
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -71,31 +69,75 @@ jobs:
           git checkout -B main "$(git rev-parse HEAD)"
 
       - run: npm ci
+        if: inputs.open_vsx_release == ''
 
       - name: Run release script
+        if: inputs.open_vsx_release == ''
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_BUMP: ${{ inputs.bump }}
+          RELEASE_DRY_RUN: ${{ inputs.dry_run }}
+          RELEASE_MARKETPLACE: ${{ inputs.publish_marketplace }}
         run: |
-          flags=""
-          if [[ -n "${{ inputs.version }}" ]]; then
-            flags+=" ${{ inputs.version }}"
+          if [[ -n "$RELEASE_VERSION" ]]; then
+            if ! [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "version must be a semantic version such as 0.54.1." >&2
+              exit 1
+            fi
+            flags=("$RELEASE_VERSION")
           else
-            flags+=" --bump ${{ inputs.bump }}"
+            flags=(--bump "$RELEASE_BUMP")
           fi
-          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
-            flags+=" --no-push"
-          elif [[ "${{ inputs.publish_marketplace }}" == "true" ]]; then
+          if [[ "$RELEASE_DRY_RUN" == "true" ]]; then
+            flags+=(--no-push)
+          elif [[ "$RELEASE_MARKETPLACE" == "true" ]]; then
             if [[ -z "${VSCE_PAT}" ]]; then
               echo "VSCE_PAT secret is missing but publish_marketplace=true. Add it in repo Settings > Secrets, or uncheck publish_marketplace to upload the vsix manually." >&2
               exit 1
             fi
-            flags+=" --publish"
+            flags+=(--publish)
           fi
-          ./scripts/release.sh $flags
+          ./scripts/release.sh "${flags[@]}"
+
+      - name: Publish to Open VSX
+        if: ${{ !inputs.dry_run || inputs.open_vsx_release != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+          OPEN_VSX_RELEASE: ${{ inputs.open_vsx_release }}
+          RELEASE_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [[ "$RELEASE_DRY_RUN" != "true" && -z "$OVSX_PAT" ]]; then
+            if [[ -n "$OPEN_VSX_RELEASE" ]]; then
+              echo "OVSX_PAT is required to publish an existing release to Open VSX." >&2
+              exit 1
+            fi
+            echo "Open VSX publishing is disabled until OVSX_PAT is configured."
+            exit 0
+          fi
+
+          tag="$OPEN_VSX_RELEASE"
+          if [[ -z "$tag" ]]; then
+            tag="v$(node -p "require('./package.json').version")"
+          fi
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "open_vsx_release must be a version tag such as v0.54.0." >&2
+            exit 1
+          fi
+
+          vsix="phel-lang-${tag#v}.vsix"
+          download_dir="$(mktemp -d)"
+          gh release download "$tag" --pattern "$vsix" --dir "$download_dir"
+          if [[ "$RELEASE_DRY_RUN" == "true" ]]; then
+            echo "Dry run verified the GitHub release asset $vsix."
+            exit 0
+          fi
+          npx --yes --ignore-scripts ovsx@1.4.0 publish "$download_dir/$vsix"
 
       - name: Upload vsix artifact
-        if: always()
+        if: always() && inputs.open_vsx_release == ''
         uses: actions/upload-artifact@v4
         with:
           name: phel-lang-vsix

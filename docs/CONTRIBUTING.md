@@ -238,7 +238,8 @@ The extension version follows Phel, which leads. `MAJOR.MINOR` is the Phel relea
    - `version`: leave empty to auto-bump from the current `package.json`, or pin an explicit semver like `0.55.0` when tracking a new Phel release.
    - `bump`: when `version` is empty, picks the auto-bump level (`patch` / `minor` / `major`). Default `patch`.
    - `publish_marketplace`: check to publish via `vsce publish` (requires `VSCE_PAT` secret). Uncheck to skip the Marketplace step and upload the vsix yourself via the [publisher web UI](https://marketplace.visualstudio.com/manage/publishers/Phel-Lang). The vsix is attached to the GitHub Release and uploaded as a workflow artifact either way.
-   - `dry_run`: check to bump + package only, with no git push, GH release, or Marketplace publish. Use it once before a real cut to confirm the pipeline.
+   - `open_vsx_release`: enter an existing GitHub release tag, such as `v0.54.0`, to publish its VSIX to Open VSX without creating a release.
+   - `dry_run`: check to package without pushing, creating a release, or publishing to either registry. With `open_vsx_release`, it verifies that the existing VSIX downloads.
 4. The workflow:
    - bumps `package.json` + `package-lock.json`,
    - rewrites `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and re-creates an empty `Unreleased`,
@@ -246,7 +247,15 @@ The extension version follows Phel, which leads. `MAJOR.MINOR` is the Phel relea
    - packages the vsix,
    - commits / tags / pushes,
    - creates the GitHub Release with the vsix attached and the CHANGELOG section as the body,
-   - publishes to the VS Code Marketplace via `vsce publish`.
+   - publishes to the VS Code Marketplace when selected,
+   - publishes the same VSIX to Open VSX when the `OVSX_PAT` repository secret is set.
+
+### Open VSX setup
+
+1. Link your Eclipse account in Open VSX and accept the Publisher Agreement. [Open VSX publishing guide](https://github.com/eclipse-openvsx/openvsx/wiki/Publishing-Extensions)
+2. Create the `Phel-Lang` namespace and request ownership. [Open VSX namespace guide](https://github.com/eclipse-openvsx/openvsx/wiki/Namespace-Access)
+3. Generate an Open VSX access token and add it as the `OVSX_PAT` repository secret. [GitHub Actions secrets](https://github.com/phel-lang/phel-vs-code-extension/settings/secrets/actions)
+4. Run the release workflow with `open_vsx_release` set to the latest GitHub release tag. The workflow uploads that release's VSIX. Later releases publish automatically.
 
 ### Local release
 
