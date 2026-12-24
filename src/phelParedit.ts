@@ -60,7 +60,7 @@ function skipTrivia(src: string, i: number, end: number): number {
             i++;
             continue;
         }
-        if (c === ';') {
+        if (c === ';' || (c === '#' && src[i + 1] === '!')) {
             while (i < end && src[i] !== '\n') {
                 i++;
             }
@@ -113,6 +113,12 @@ function isReaderPrefix(src: string, i: number, end: number): number {
         }
         if (n === '?') {
             return 2;
+        }
+        // `#:foo{:a 1}`, which reads as `{:foo/a 1}`.
+        const mapPrefix =
+            n === ':' && /^#:[A-Za-z][\w-]*(?:\.[\w-]+)*(?=\{)/.exec(src.slice(i, end));
+        if (mapPrefix) {
+            return mapPrefix[0].length;
         }
         // Tagged literal `#tag`, including EDN-style namespaced tags such as
         // `#my.app/Person` (but not `#(`, `#{`, `#_`, `#|`, `#"`).

@@ -14,6 +14,8 @@
 
 ### Fixed
 
+- `#:foo{:a 1}` counts as one form: a local that a `let` binds after one is known to rename, completion and hints. Its prefix is highlighted.
+- A `#!` line at the top of a script is a comment.
 - Install the agnostic-ai version required by the repository so the configuration check passes in CI.
 - The weekly core-docs refresh commits only `assets/phel-core-docs.json`. It used to commit its phel-lang checkout as a broken submodule too.
 

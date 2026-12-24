@@ -442,6 +442,22 @@ describe('phel.tmLanguage type tags', () => {
     });
 });
 
+describe('phel.tmLanguage Phel 1.0 reader syntax', () => {
+    before(async () => {
+        grammar = await loadGrammar();
+    });
+
+    it('colors a #! line as a comment', () => {
+        assertScoped('#!/usr/bin/env phel', '/usr/bin/env phel', 'comment.line.phel');
+    });
+
+    it('colors the prefix of a namespaced map', () => {
+        assertScoped('(def m #:my.app{:a 1})', '#', 'punctuation.definition.tag.phel');
+        assertScoped('(def m #:my.app{:a 1})', ':my.app', 'variable.other.constant.phel');
+        assertScoped('(def m #:my.app{:a 1})', '{', 'punctuation.definition.braces.begin.phel');
+    });
+});
+
 describe('phel.tmLanguage Phel 0.54 macros', () => {
     before(async () => {
         grammar = await loadGrammar();

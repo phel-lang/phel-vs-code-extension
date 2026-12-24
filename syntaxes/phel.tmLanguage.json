@@ -30,6 +30,9 @@
 			"include": "#sets"
 		},
 		{
+			"include": "#namespaced-map"
+		},
+		{
 			"include": "#tagged-literal"
 		},
 		{
@@ -307,6 +310,18 @@
 				}
 			]
 		},
+		"namespaced-map": {
+			"comment": "The prefix of `#:foo{:a 1}`, which reads as `{:foo/a 1}`.",
+			"match": "(#)(:[A-Za-z][A-Za-z0-9_\\-]*(?:\\.[A-Za-z0-9_\\-]+)*)(?=\\{)",
+			"captures": {
+				"1": {
+					"name": "punctuation.definition.tag.phel"
+				},
+				"2": {
+					"name": "variable.other.constant.phel"
+				}
+			}
+		},
 		"tagged-literal": {
 			"comment": "`#inst`, `#uuid`, and EDN-style namespaced tags such as `#my.app/Person`.",
 			"match": "(#)([a-zA-Z][\\w-]*(?:\\.[\\w-]+)*(?:/[a-zA-Z][\\w-]*(?:\\.[\\w-]+)*)?)",
@@ -370,8 +385,8 @@
 			]
 		},
 		"comment": {
-			"comment": "`;` is the only line comment. A bare `#` comment and `#| |#` block comments were removed before 1.0 and no longer read; phelMigration flags them with a quick fix.",
-			"begin": ";",
+			"comment": "`;` starts a line comment, and `#!` does so for the first line of a script. A bare `#` comment and `#| |#` block comments were removed before 1.0 and no longer read; phelMigration flags them with a quick fix.",
+			"begin": ";|#!",
 			"beginCaptures": {
 				"0": {
 					"name": "punctuation.definition.comment.phel"
@@ -419,6 +434,9 @@
 				},
 				{
 					"include": "#sets"
+				},
+				{
+					"include": "#namespaced-map"
 				},
 				{
 					"include": "#tagged-literal"

@@ -22,7 +22,7 @@ The complete editor for [Phel](https://phel-lang.org/), a functional Lisp that c
    ```
 3. Open a `.phel` file. Everything below is on by default; run **Help: Get Started → Phel** for a guided tour, or **Phel: Doctor** to check the setup.
 
-Requires VS Code 1.88+ and the PHP your Phel needs (8.5+ for Phel 0.54) on `PATH`. Works on macOS, Linux and Windows.
+Requires VS Code 1.88+ and the PHP your Phel needs (8.6+ for Phel 1.0) on `PATH`. Works on macOS, Linux and Windows.
 
 ## What you get
 

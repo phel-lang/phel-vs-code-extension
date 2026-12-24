@@ -20,6 +20,20 @@ function apply(src: string, edit: PareditEdit | null): string {
 }
 
 describe('phelParedit.parseAll', () => {
+    it('reads a namespaced map as one form', () => {
+        const [vector] = parseAll('[m #:my.app{:a 1} b 2]');
+        assert.deepEqual(
+            vector.children.map((form) => form.kind),
+            ['atom', 'map', 'atom', 'atom']
+        );
+    });
+
+    it('skips a #! line', () => {
+        const forms = parseAll('#!/usr/bin/env -S php (x\n(ns app)');
+        assert.equal(forms.length, 1);
+        assert.equal(forms[0].start, 25);
+    });
+
     it('parses top-level atoms', () => {
         const forms = parseAll('a b c');
         assert.deepEqual(
