@@ -477,6 +477,11 @@ function findPrevSibling(container: Form, parents: readonly Form[]): Form | null
     return ctx.index > 0 ? ctx.siblings[ctx.index - 1] : null;
 }
 
+/** The opening bracket with what belongs to it: `'(`, `#{`, `#:foo{`. */
+function openerWithPrefix(src: string, container: Form): string {
+    return src.slice(container.start, container.innerStart);
+}
+
 /**
  * Slurp the previous sibling into the container.
  * Moves the opening bracket back past the previous sibling.
@@ -491,13 +496,13 @@ export function slurpBackward(src: string, offset: number): PareditEdit | null {
     if (!prev) {
         return null;
     }
-    const opener = src[container.bodyStart];
-    const between = src.slice(prev.end, container.bodyStart);
+    const opener = openerWithPrefix(src, container);
+    const between = src.slice(prev.end, container.start);
     const sep = between.length === 0 ? ' ' : '';
     return {
         replaceStart: prev.start,
-        replaceEnd: container.bodyStart + 1,
-        replacement: opener + src.slice(prev.start, container.bodyStart) + sep,
+        replaceEnd: container.innerStart,
+        replacement: opener + src.slice(prev.start, container.start) + sep,
         cursor: offset,
     };
 }
@@ -512,7 +517,7 @@ export function barfBackward(src: string, offset: number): PareditEdit | null {
         return null;
     }
     const first = container.children[0];
-    const opener = src[container.bodyStart];
+    const opener = openerWithPrefix(src, container);
     // Place new opener after `first`, dropping any leading whitespace between
     // first and the next form.
     let insertAt = first.end;
@@ -524,10 +529,10 @@ export function barfBackward(src: string, offset: number): PareditEdit | null {
     }
     const replacement = src.slice(first.start, first.end) + ' ' + opener;
     return {
-        replaceStart: container.bodyStart,
+        replaceStart: container.start,
         replaceEnd: insertAt,
         replacement,
-        cursor: offset < container.bodyStart + 1 ? insertAt : offset,
+        cursor: offset < container.innerStart ? insertAt : offset,
     };
 }
 

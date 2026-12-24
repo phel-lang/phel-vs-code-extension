@@ -200,6 +200,22 @@ describe('phelParedit.barfBackward', () => {
     });
 });
 
+describe('phelParedit backward edits on a form with a prefix', () => {
+    it('slurps in behind the prefix', () => {
+        const slurp = (src: string, at: string) => apply(src, slurpBackward(src, src.indexOf(at)));
+        assert.equal(slurp('(f x #:foo{:a 1})', ' 1}'), '(f #:foo{x :a 1})');
+        assert.equal(slurp("(f x '(a 1))", ' 1)'), "(f '(x a 1))");
+        assert.equal(slurp('(f x #{a 1})', ' 1}'), '(f #{x a 1})');
+    });
+
+    it('barfs out in front of the prefix', () => {
+        const barf = (src: string, at: string) => apply(src, barfBackward(src, src.indexOf(at)));
+        assert.equal(barf('(f #:foo{:a 1})', ' 1}'), '(f :a #:foo{1})');
+        assert.equal(barf("(f '(a 1))", ' 1)'), "(f a '(1))");
+        assert.equal(barf('(f #{a 1})', ' 1}'), '(f a #{1})');
+    });
+});
+
 describe('phelParedit.raise', () => {
     it('replaces the parent with the form at the cursor', () => {
         const src = '(foo (bar baz))';

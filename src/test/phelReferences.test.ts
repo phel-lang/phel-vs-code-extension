@@ -13,6 +13,11 @@ function offsets(occ: ReturnType<typeof findOccurrences>): number[] {
 }
 
 describe('phelReferences.findOccurrences', () => {
+    it('skips a #! line', () => {
+        const src = '#!/usr/bin/env phel\n(defn phel [x] x)';
+        assert.deepEqual(offsets(findOccurrences(src, 'phel')), [26]);
+    });
+
     it('finds standalone occurrences', () => {
         const src = '(foo bar foo)';
         assert.deepEqual(offsets(findOccurrences(src, 'foo')), [1, 9]);
