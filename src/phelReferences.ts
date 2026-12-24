@@ -46,6 +46,11 @@ export interface PrefixedOccurrence extends Occurrence {
     nameStart: number;
 }
 
+/** `#!` starts a comment, but `foo#!bar` is one name. */
+function isHashBang(src: string, i: number): boolean {
+    return src[i] === '#' && src[i + 1] === '!' && isBoundaryBefore(i === 0 ? '' : src[i - 1]);
+}
+
 /**
  * Find every occurrence of `name` as a standalone symbol token in `src`.
  * Skips strings (`"..."`), char literals (`\c`), line comments (`;...`),
@@ -84,7 +89,7 @@ function scan(src: string, needle: string, closed: boolean): Occurrence[] {
             i = skipString(src, i, len);
             continue;
         }
-        if (c === ';') {
+        if (c === ';' || isHashBang(src, i)) {
             while (i < len && src[i] !== '\n') {
                 i++;
             }
@@ -131,7 +136,7 @@ function forEachSymbolToken(src: string, visit: (token: string, start: number) =
             i = skipString(src, i, len);
             continue;
         }
-        if (c === ';') {
+        if (c === ';' || isHashBang(src, i)) {
             while (i < len && src[i] !== '\n') {
                 i++;
             }

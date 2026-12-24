@@ -20,6 +20,20 @@ function apply(src: string, edit: PareditEdit | null): string {
 }
 
 describe('phelParedit.parseAll', () => {
+    it('reads a namespaced map as one form', () => {
+        const [vector] = parseAll('[m #:my.app{:a 1} b 2]');
+        assert.deepEqual(
+            vector.children.map((form) => form.kind),
+            ['atom', 'map', 'atom', 'atom']
+        );
+    });
+
+    it('skips a #! line', () => {
+        const forms = parseAll('#!/usr/bin/env -S php (x\n(ns app)');
+        assert.equal(forms.length, 1);
+        assert.equal(forms[0].start, 25);
+    });
+
     it('parses top-level atoms', () => {
         const forms = parseAll('a b c');
         assert.deepEqual(
@@ -183,6 +197,22 @@ describe('phelParedit.barfBackward', () => {
 
     it('returns null on empty container', () => {
         assert.equal(barfBackward('()', 1), null);
+    });
+});
+
+describe('phelParedit backward edits on a form with a prefix', () => {
+    it('slurps in behind the prefix', () => {
+        const slurp = (src: string, at: string) => apply(src, slurpBackward(src, src.indexOf(at)));
+        assert.equal(slurp('(f x #:foo{:a 1})', ' 1}'), '(f #:foo{x :a 1})');
+        assert.equal(slurp("(f x '(a 1))", ' 1)'), "(f '(x a 1))");
+        assert.equal(slurp('(f x #{a 1})', ' 1}'), '(f #{x a 1})');
+    });
+
+    it('barfs out in front of the prefix', () => {
+        const barf = (src: string, at: string) => apply(src, barfBackward(src, src.indexOf(at)));
+        assert.equal(barf('(f #:foo{:a 1})', ' 1}'), '(f :a #:foo{1})');
+        assert.equal(barf("(f '(a 1))", ' 1)'), "(f a '(1))");
+        assert.equal(barf('(f #{a 1})', ' 1}'), '(f a #{1})');
     });
 });
 

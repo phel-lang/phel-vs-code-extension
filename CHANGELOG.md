@@ -14,6 +14,9 @@
 
 ### Fixed
 
+- `#:foo{:a 1}` counts as one form: a local that a `let` binds after one is known to rename, completion and hints. Its prefix is highlighted.
+- A `#!` line is a comment, also for rename and find references.
+- Slurp and barf backward keep the prefix of `'(...)`, `#{...}` and `#:foo{...}` at the bracket.
 - Install the agnostic-ai version required by the repository so the configuration check passes in CI.
 - The weekly core-docs refresh commits only `assets/phel-core-docs.json`. It used to commit its phel-lang checkout as a broken submodule too.
 
