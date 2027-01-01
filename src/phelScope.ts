@@ -327,7 +327,7 @@ function bindingsOf(src: string, form: Form): LocalBinding[] {
  *
  *   (for [x :in xs y :in ys :let [z (f x)] :when (p z) :reduce [acc 0]] body…)
  *
- * The head is a flat sequence of `binding :verb expr` clauses, interleaved with
+ * The head is a flat sequence of `binding coll` and `binding :verb expr` clauses, interleaved with
  * the `:while` / `:when` / `:let` modifiers and the `:reduce` option. Every
  * loop binding, every `:let` pair, and the `:reduce` accumulator is a local.
  */
@@ -387,13 +387,17 @@ function seqBindings(src: string, form: Form, bodyEnd: number): LocalBinding[] {
             continue;
         }
 
-        // `(doseq [x coll] …)` shorthand, or an unrecognised clause: treat a
-        // leading target followed by a single expression as one binding, then
-        // stop rather than guess at the rest.
-        if (i === 0 && kids.length >= 2) {
-            push(kid, kids[1].end);
+        // A keyword that is no modifier: an unfinished or wrong clause.
+        if (text.startsWith(':')) {
+            break;
         }
-        break;
+
+        // `binding coll`, as Clojure writes it. A lone target has no collection yet.
+        if (!verb) {
+            break;
+        }
+        push(kid, verb.end);
+        i += 2;
     }
 
     return out;

@@ -56,7 +56,7 @@ These forms introduce locals:
 | `fn`, `defn`, `defn-`, `defmacro`, `defmacro-` | parameters, plus a named `fn`'s self-name |
 | `let`, `loop`, `binding`, `with-open` | every `name init` pair, sequentially |
 | `if-let`, `when-let`, `if-some`, `when-some`, `when-first`, `dotimes` | the single binding pair |
-| `for`, `doseq`, `dofor` | every `binding :verb expr` clause, each `:let` pair, and the `:reduce` accumulator |
+| `for`, `doseq`, `dofor` | every `binding coll` and `binding :verb expr` clause, each `:let` pair, and the `:reduce` accumulator |
 | `foreach` | every element of the head except the trailing collection |
 | `letfn` | each function name (visible across all specs and the body — they are mutually recursive) and each spec's own parameters |
 | `as->` | the threading name |

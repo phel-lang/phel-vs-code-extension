@@ -150,6 +150,18 @@ describe('phelScope binding forms', () => {
         assert.deepEqual(occStarts(src, idx(src, 'x', 1)), [idx(src, 'x', 0), idx(src, 'x', 1)]);
     });
 
+    it('binds every plain for binding, with modifiers between them', () => {
+        const src = '(for [x xs :when (odd? x) [k v] m z :in zs] (f x k v z))';
+        for (const name of ['x', 'k', 'v', 'z']) {
+            const use = src.lastIndexOf(` ${name}`) + 1;
+            assert.equal(
+                occStarts(src, use)[0],
+                src.search(new RegExp(`(?<=[\\[ ])${name}(?=[ \\]])`)),
+                name
+            );
+        }
+    });
+
     it('binds a doseq loop var', () => {
         const src = '(doseq [x coll] (print x))';
         assert.deepEqual(occStarts(src, idx(src, 'x', 1)), [idx(src, 'x', 0), idx(src, 'x', 1)]);

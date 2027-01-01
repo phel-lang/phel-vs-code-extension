@@ -21,8 +21,8 @@ function coreDoc(name: string) {
 
 describe('phel core symbols', () => {
     it('records the def forms core installs as macros as macros', () => {
-        // `(def defn {:macro true} (fn …))`, and the same for the other three.
-        for (const name of ['declare', 'defmacro', 'defn', 'meta']) {
+        // `(def defn {:macro true} (fn …))`, and the same for the other two.
+        for (const name of ['declare', 'defmacro', 'defn']) {
             assert.equal(coreDoc(name)?.kind, 'macro', `${name} is not a macro in the corpus`);
             assert.ok(MACROS.includes(name), `${name} is not offered as a macro`);
         }
@@ -38,7 +38,15 @@ describe('phel core symbols', () => {
     });
 
     it('offers the functions core defines before `defn` exists', () => {
-        for (const name of ['first', 'next', 'with-meta', 'vary-meta', 'queue', 'array-map']) {
+        for (const name of [
+            'first',
+            'next',
+            'meta',
+            'with-meta',
+            'vary-meta',
+            'queue',
+            'array-map',
+        ]) {
             assert.equal(coreDoc(name)?.kind, 'def', `${name} is not a bare def in the corpus`);
             assert.ok(CORE_FNS.includes(name), `${name} is not offered as a core function`);
         }
