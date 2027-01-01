@@ -10,10 +10,11 @@
 
 ### Changed
 
-- Refresh bundled completion and hover documentation from Phel main.
+- Refresh bundled completion and hover documentation from Phel v1.1.0.
 
 ### Fixed
 
+- `(for [x xs y ys] ...)`, which Phel 1.1 reads, binds every name for rename, completion and hints.
 - `#:foo{:a 1}` counts as one form: a local that a `let` binds after one is known to rename, completion and hints. Its prefix is highlighted.
 - A `#!` line is a comment, also for rename and find references.
 - Slurp and barf backward keep the prefix of `'(...)`, `#{...}` and `#:foo{...}` at the bracket.

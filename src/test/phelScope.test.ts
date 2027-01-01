@@ -150,6 +150,34 @@ describe('phelScope binding forms', () => {
         assert.deepEqual(occStarts(src, idx(src, 'x', 1)), [idx(src, 'x', 0), idx(src, 'x', 1)]);
     });
 
+    it('binds every plain for binding, with modifiers between them', () => {
+        const src = '(for [x xs :when (odd? x) [k v] m z :in zs] (f x k v z))';
+        for (const name of ['x', 'k', 'v', 'z']) {
+            const use = src.lastIndexOf(` ${name}`) + 1;
+            assert.equal(
+                occStarts(src, use)[0],
+                src.search(new RegExp(`(?<=[\\[ ])${name}(?=[ \\]])`)),
+                name
+            );
+        }
+    });
+
+    it('keeps the pairs of a for in step behind a type tag', () => {
+        const src = '(defn f [xs ys] (for [^int x xs y ys] (+ x y (count xs))))';
+        assert.equal(occStarts(src, src.indexOf('xs ys'))?.length, 3);
+        assert.equal(occStarts(src, src.indexOf('(+ x') + 3)[0], src.indexOf('x xs'));
+    });
+
+    it('binds nothing behind a half-written verb', () => {
+        const src = '(defn f [ys] (for [x xs y :i ys z zs] (count ys)))';
+        assert.equal(occStarts(src, src.indexOf('ys]')).length, 3);
+    });
+
+    it('binds nothing behind a splice in the head of a for', () => {
+        const src = '(defmacro m [ys & bs] `(for [~@bs y# ys z# zs] (count ys)))';
+        assert.equal(occStarts(src, src.lastIndexOf('ys'))[0], src.indexOf('ys'));
+    });
+
     it('binds a doseq loop var', () => {
         const src = '(doseq [x coll] (print x))';
         assert.deepEqual(occStarts(src, idx(src, 'x', 1)), [idx(src, 'x', 0), idx(src, 'x', 1)]);

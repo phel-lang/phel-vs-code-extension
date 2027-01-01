@@ -118,6 +118,7 @@ function namesWhere(predicate: (doc: PhelDoc) => boolean): string[] {
 const CORE_DEF_FORMS: ReadonlyMap<string, 'fn' | 'value'> = new Map([
     ['array-map', 'fn'],
     ['first', 'fn'],
+    ['meta', 'fn'],
     ['next', 'fn'],
     ['queue', 'fn'],
     ['to-array', 'fn'],
