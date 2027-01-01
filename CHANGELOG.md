@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-01
+
 ### Added
 
 - Publish the packaged extension to Open VSX when the release workflow has an Open VSX token.
