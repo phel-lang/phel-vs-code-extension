@@ -336,7 +336,8 @@ function seqBindings(src: string, form: Form, bodyEnd: number): LocalBinding[] {
     if (!vec || vec.children.length === 0) {
         return [];
     }
-    const kids = vec.children;
+    // A type tag, as in `[^int x xs]`, is a form of its own.
+    const kids = vec.children.filter((kid) => src[kid.start] !== '^');
     const out: LocalBinding[] = [];
 
     const push = (target: Form, scopeStart: number): void => {
@@ -393,7 +394,11 @@ function seqBindings(src: string, form: Form, bodyEnd: number): LocalBinding[] {
         }
 
         // `binding coll`, as Clojure writes it. A lone target has no collection yet.
-        if (!verb) {
+        // `~@bs` in a template stands for any number of forms, and a keyword that is no
+        // verb is a half-written one: what follows cannot be told apart.
+        const isLastPair = i + 2 >= kids.length;
+        const isKeyword = verb?.kind === 'atom' && atomText(src, verb).startsWith(':');
+        if (!verb || src.startsWith('~@', kid.start) || (isKeyword && !isLastPair)) {
             break;
         }
         push(kid, verb.end);
