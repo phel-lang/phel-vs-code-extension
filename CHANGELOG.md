@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Internal
+
+- Keep the instructions for coding agents in Git, so cloud agents read them, and check them in CI (agnostic-ai 0.107).
+
 ## [1.1.0] - 2027-01-01
 
 ### Added
