@@ -50,6 +50,14 @@ jobs:
         if: github.event_name == 'pull_request'
       - run: npm run tokenize
       - run: npm run check:ai
+      # Delete the committed instructions first, so one whose spec is gone shows up too.
+      - name: Sync gives the committed instructions
+        shell: bash
+        run: |
+          git ls-files -z -- CLAUDE.md AGENTS.md .claude/rules | xargs -0 rm -f
+          npx agnostic-ai sync
+          git status --short
+          test -z "$(git status --porcelain -- CLAUDE.md AGENTS.md .claude)"
       # Builds for production and then asserts the activation bundle's budget:
       # within 200,000 bytes and excludes the deferred bundles.
       - run: npm run bundle:check

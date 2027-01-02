@@ -1,12 +1,9 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/Chemaclass/agnostic-ai/v0.91.0/docs/schemas/config.schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Chemaclass/agnostic-ai/v0.107.0/docs/schemas/config.schema.json
 version: 1
 
-requires: ">=0.91.0"
+requires: ">=0.107.0"
 
-sources:
-  agents: .agnostic-ai/agents
-  skills: .agnostic-ai/skills
-  rules: .agnostic-ai/rules
+builtins: [autosync]
 
 targets:
   - claude
@@ -14,6 +11,11 @@ targets:
 
 on-unsupported: warn
 
+models:
+  balanced: {claude: sonnet, codex: terra, effort: medium}
+
 gitignore:
   enabled: true
+  # Cloud agents start from a clone, so commit the instructions they read.
+  commit: [instructions]
   ignore-worktree-include: true

@@ -1,7 +1,7 @@
 ---
 name: phel-extension-dev
 description: Use to implement or review changes in the Phel VS Code extension (grammar, providers, symbol corpus, debug adapter).
-model: {claude: sonnet}
+model: balanced
 x-claude:
   tools: [Read, Grep, Bash, Edit, Write]
 ---
